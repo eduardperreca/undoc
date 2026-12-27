@@ -31,11 +31,16 @@ defmodule Undoc.Pdf do
     context = %{get: get, decode: decode}
 
     # Fonts are shared between pages, and parsing them is most of the work.
-    {texts, _fonts} =
+    {pages, _fonts} =
       Enum.map_reduce(pages, %{}, fn page, fonts ->
         state = draw(page, context, fonts)
-        {state.runs |> Enum.reverse() |> layout(state.edges), state.fonts}
+        {{state.runs |> Enum.reverse() |> layout(state.edges), sizes(state.runs)}, state.fonts}
       end)
+
+    sizes = pages |> Enum.map(&elem(&1, 1)) |> Enum.reduce(%{}, &add_sizes/2)
+    pages = Enum.map(pages, &elem(&1, 0))
+    levels = heading_levels(pages, sizes)
+    texts = Enum.map(pages, &page_text(&1, levels))
 
     if Enum.all?(texts, &(&1 == "")), do: raise(Undoc.Error, reason: :no_text)
     texts
@@ -301,7 +306,61 @@ defmodule Undoc.Pdf do
     |> Enum.concat(tables)
     |> Enum.sort_by(& &1.at)
     |> reading_order()
-    |> Enum.map_join("\n\n", & &1.text)
+  end
+
+  # Titles are set larger than the body, the size most of the document has.
+  # Level 1 is the largest title of the first page that has one, which is the
+  # title of the document, and smaller sizes follow down to @max_level.
+  @heading_ratio 1.12
+  @max_heading 150
+  @max_level 4
+
+  defp heading_levels(_pages, sizes) when sizes == %{}, do: %{body: 0}
+
+  defp heading_levels(pages, sizes) do
+    body = most_common(sizes)
+
+    sizes_by_page =
+      for blocks <- pages,
+          do: for(block <- blocks, heading?(block, body), do: most_common(block.sizes))
+
+    top = sizes_by_page |> Enum.find([body], &(&1 != [])) |> Enum.max()
+
+    sizes_by_page
+    |> List.flatten()
+    |> Enum.uniq()
+    |> Enum.sort(:desc)
+    |> Enum.map_reduce(1, fn size, level ->
+      {{size, min(level, @max_level)}, if(size > top, do: level, else: level + 1)}
+    end)
+    |> elem(0)
+    |> Map.new()
+    |> Map.put(:body, body)
+  end
+
+  # Tables have no sizes. Three lines or more are an address or a paragraph.
+  defp heading?(%{sizes: sizes, text: text, angle: {10, 0}}, body) do
+    most_common(sizes) > body * @heading_ratio and String.length(text) <= @max_heading and
+      length(String.split(text, "\n", trim: true)) <= 2 and text =~ ~r/\p{L}{3}/u
+  end
+
+  defp heading?(_block, _body), do: false
+
+  defp sizes(runs), do: Enum.frequencies_by(runs, &rounded(&1.size))
+  defp add_sizes(a, b), do: Map.merge(a, b, fn _size, m, n -> m + n end)
+
+  defp most_common(sizes), do: sizes |> Enum.max_by(fn {size, n} -> {n, size} end) |> elem(0)
+
+  defp page_text(blocks, levels) do
+    blocks
+    |> Enum.map_join("\n\n", fn block ->
+      if heading?(block, levels[:body]) do
+        level = levels[most_common(block.sizes)]
+        String.duplicate("#", level) <> " " <> (block.text |> String.split() |> Enum.join(" "))
+      else
+        block.text
+      end
+    end)
     |> String.replace(~r/[ \t\x{A0}]+/u, " ")
     |> String.replace(~r/ ?\n ?/, "\n")
     |> String.replace(~r/\n{3,}/, "\n\n")
@@ -333,6 +392,7 @@ defmodule Undoc.Pdf do
     %{
       text: run.text,
       at: run.at,
+      sizes: %{rounded(run.size) => 1},
       angle: run.angle,
       left: run.x,
       right: run.x + run.width,
@@ -345,12 +405,16 @@ defmodule Undoc.Pdf do
     %{
       block
       | text: [block.text, gap, run.text],
+        sizes: Map.update(block.sizes, rounded(run.size), 1, &(&1 + 1)),
         left: min(block.left, run.x),
         right: max(block.right, run.x + run.width),
         bottom: min(block.bottom, run.y),
         top: max(block.top, run.y + run.size)
     }
   end
+
+  # To half a point: the same font may come out at 11.96 and 11.95.
+  defp rounded(size), do: round(size * 2) / 2
 
   # Most files draw text in reading order, but some draw a title or a header
   # last. A block moves only to go before what lies right below it, so columns,
@@ -405,6 +469,8 @@ defmodule Undoc.Pdf do
       # From a superscript to a subscript, or the other way.
       drop < size * 1.1 and abs(space) < size * 0.3 -> ""
       drop > size * 1.7 or run.y > last.y + size -> :block
+      # A title right above its text.
+      max(last.size, run.size) > min(last.size, run.size) * @heading_ratio -> :block
       true -> "\n"
     end
   end
