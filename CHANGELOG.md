@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
-- Titles in PDFs become headings, found from the size of the text.
+- Titles in PDFs become headings. They are found from the size of the text, or
+  from bold numbered lines such as "2.1 Setup".
+- Lines of different sizes no longer run together in one paragraph.
 
 ## 0.2.0
 

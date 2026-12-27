@@ -121,6 +121,8 @@ Not here yet:
   found from the lines around the cells, or from text that lines up in three or
   more columns. The rest comes out as lines of text, and now and then a diagram
   is taken for a table.
+- **Every title in a PDF.** They are told from the text by a larger font, or by
+  bold and a number ("2.1 Setup"). A bold title without a number stays text.
 - **Scanned PDFs.** There is no OCR: you get `reason: :no_text`.
 - **PDFs with a password**, and CJK fonts that carry no Unicode map.
 - `.xls`, Outlook `.msg`, audio, image captions, YouTube and other URLs.
