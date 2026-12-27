@@ -3,7 +3,7 @@ defmodule Undoc.Pdf.Font do
   # Turns the bytes of a string into `{text, width, space?}` glyphs, with the
   # width in thousandths of the font size.
 
-  alias Undoc.Pdf.Parser
+  alias Undoc.Pdf.{Cff, Parser}
 
   # Glyph names of the printable ASCII and Latin-1 characters, in code order.
   @ascii ~w(space exclam quotedbl numbersign dollar percent ampersand quotesingle parenleft
@@ -225,20 +225,29 @@ defmodule Undoc.Pdf.Font do
     end
   end
 
-  # A Type 1 font says itself which glyph each code draws, at the start of its
-  # file, before the encrypted part. LaTeX relies on this for its symbols.
+  # A font file says itself which glyph each code draws. LaTeX relies on this
+  # for its symbols.
   defp built_in(dict, get, decode) do
-    with %{} = descriptor <- get.(dict["FontDescriptor"]),
-         {:stream, _, _} = file <- get.(descriptor["FontFile"]),
-         [header, _] <- file |> decode.() |> :binary.split("eexec"),
-         [_ | _] = pairs <- Regex.scan(~r/dup\s+(\d{1,3})\s*\/(\S+)\s+put/, header) do
-      Map.new(pairs, fn [_, code, name] ->
-        code = String.to_integer(code)
-        {code, glyph(name, code)}
-      end)
-    else
-      _ -> @standard
-    end
+    descriptor = get.(dict["FontDescriptor"]) || %{}
+
+    pairs =
+      case {get.(descriptor["FontFile"]), get.(descriptor["FontFile3"])} do
+        {{:stream, _, _} = file, _} -> file |> decode.() |> type1_encoding()
+        {_, {:stream, _, _} = file} -> file |> decode.() |> Cff.encoding()
+        _ -> nil
+      end
+
+    if pairs in [nil, []],
+      do: @standard,
+      else: Map.new(pairs, fn {code, name} -> {code, glyph(name, code)} end)
+  end
+
+  # At the start of the file, before the encrypted part.
+  defp type1_encoding(file) do
+    [header | _] = :binary.split(file, "eexec")
+
+    for [_, code, name] <- Regex.scan(~r/dup\s+(\d{1,3})\s*\/(\S+)\s+put/, header),
+        do: {String.to_integer(code), name}
   end
 
   defp encoding({:name, "WinAnsiEncoding"}, _base, _get), do: @winansi
@@ -260,8 +269,8 @@ defmodule Undoc.Pdf.Font do
   defp encoding(_, base, _get), do: base
 
   defp glyph(name, code) do
-    # "a.sc" is a variant of "a".
-    base = name |> String.split(".") |> hd()
+    # "a.sc" is a variant of "a", and "parenleftbig" of "parenleft".
+    base = name |> String.split(".") |> hd() |> String.replace(~r/(?<=.)[bB]igg?\z/, "")
 
     with nil <- @glyphs[base],
          [_, hex] <- Regex.run(~r/\A(?:uni|u)([0-9A-F]{4,6})\z/, base),

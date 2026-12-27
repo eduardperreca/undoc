@@ -4,7 +4,7 @@ defmodule Undoc.Pdf do
   # where every string lands, and the positions tell spaces, line breaks and
   # paragraphs apart, since a PDF stores none of those.
 
-  alias Undoc.Pdf.{Bidi, Font, Parser, Table}
+  alias Undoc.Pdf.{Bidi, Font, Hyphen, Parser, Table}
 
   @identity {1, 0, 0, 1, 0, 0}
   @max_form_depth 8
@@ -51,7 +51,7 @@ defmodule Undoc.Pdf do
     sizes = pages |> Enum.map(&elem(&1, 1)) |> Enum.reduce(%{}, &add_sizes/2)
     pages = Enum.map(pages, &elem(&1, 0))
     levels = heading_levels(pages, sizes)
-    texts = Enum.map(pages, &page_text(&1, levels))
+    texts = pages |> Enum.map(&page_text(&1, levels)) |> Hyphen.join()
 
     if Enum.all?(texts, &(&1 == "")), do: raise(Undoc.Error, reason: :no_text)
     texts

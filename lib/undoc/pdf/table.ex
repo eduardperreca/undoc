@@ -184,10 +184,13 @@ defmodule Undoc.Pdf.Table do
 
   # Markdown takes the first row as the header. Where the real one is not part
   # of the table, an empty one keeps the figures of the first row out of it.
-  defp with_header([first | _] = rows) do
-    filled = Enum.reject(first, &(&1 == ""))
+  defp with_header([first | _] = rows),
+    do: if(figures?(first), do: [Enum.map(first, fn _ -> "" end) | rows], else: rows)
+
+  defp figures?(row) do
+    filled = Enum.reject(row, &(&1 == ""))
     figures = Enum.count(filled, &(&1 =~ ~r/\A\D{0,2}\d[\d.,]*\D{0,2}\z/u))
-    if figures * 2 > length(filled), do: [Enum.map(first, fn _ -> "" end) | rows], else: rows
+    figures * 2 > length(filled)
   end
 
   # The first column of a Hebrew or Arabic table is the one on the right.
@@ -342,12 +345,68 @@ defmodule Undoc.Pdf.Table do
     count = length(lines)
 
     Enum.find_value(@trims, [], fn {top, bottom} = trim ->
-      rows = count - top - bottom
+      kept = count - top - bottom
       # Two rows that line up only without their neighbours are a coincidence.
       least = if trim == {0, 0}, do: 2, else: 3
-      table = if rows >= least, do: lines |> Enum.slice(top, rows) |> aligned_table(), else: []
-      if table != [], do: table
+
+      with true <- kept >= least,
+           {above, rest} = Enum.split(lines, top),
+           lines = Enum.take(rest, kept),
+           {columns, rows} <- aligned_table(lines) do
+        {rows, above} = add_header(rows, above, columns)
+        cells = List.flatten([above | lines])
+        [{aligned_block(rows, cells), cells}]
+      else
+        _ -> nil
+      end
     end)
+  end
+
+  # Puts the lines above a table over the columns they cover, and joins them to
+  # the names of the columns if there are any: "BLEU" above "EN-DE" and "EN-FR"
+  # gives "BLEU EN-DE" and "BLEU EN-FR". A line with figures is a row of data
+  # that didn't fit, and stays text with what is above it. Gives the lines used.
+  @max_header 3
+
+  defp add_header(rows, above, columns) do
+    above
+    |> Enum.reverse()
+    |> Enum.take_while(fn line -> not Enum.any?(line, &(&1.text =~ ~r/[\d@]/)) end)
+    |> Enum.take(@max_header)
+    |> Enum.reverse()
+    |> case do
+      [] -> {with_header(rows), []}
+      titles -> {titled(rows, titles, columns), titles}
+    end
+  end
+
+  defp titled(rows, titles, columns) do
+    pairs =
+      for line <- titles, cell <- line, column <- covered(cell, columns), do: {column, cell.text}
+
+    texts = Enum.group_by(pairs, &elem(&1, 0), &elem(&1, 1))
+    {names, rows} = if figures?(hd(rows)), do: {nil, rows}, else: {hd(rows), tl(rows)}
+    names = names || List.duplicate("", length(columns))
+
+    header =
+      for {name, i} <- Enum.with_index(names),
+          do: (Map.get(texts, i, []) ++ [name]) |> Enum.join(" ") |> String.trim()
+
+    [header | rows]
+  end
+
+  # A title centred over two columns may touch neither.
+  defp covered(cell, columns) do
+    indexed = Enum.with_index(columns)
+    over = for {{from, to}, i} <- indexed, cell.left < to and cell.right > from, do: i
+
+    if over == [] do
+      before = for {{_, to}, i} <- indexed, to <= cell.left, do: i
+      next = for {{from, _}, i} <- indexed, from >= cell.right, do: i
+      Enum.take(before, -1) ++ Enum.take(next, 1)
+    else
+      over
+    end
   end
 
   defp aligned_table(lines) do
@@ -367,9 +426,9 @@ defmodule Undoc.Pdf.Table do
     with true <- table?,
          rows = aligned_rows(lines, columns),
          true <- filled?(rows) do
-      [{aligned_block(rows, cells), cells}]
+      {columns, rows}
     else
-      _ -> []
+      _ -> nil
     end
   end
 
@@ -398,7 +457,7 @@ defmodule Undoc.Pdf.Table do
 
   defp aligned_block(rows, cells) do
     %{
-      text: rows |> with_header() |> render(),
+      text: render(rows),
       at: cells |> Enum.flat_map(& &1.runs) |> first_at(),
       angle: @upright,
       left: cells |> Enum.map(& &1.left) |> Enum.min(),
