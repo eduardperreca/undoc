@@ -1,7 +1,7 @@
 defmodule UndocTest do
   use ExUnit.Case, async: true
 
-  alias Undoc.Pdf.Bidi
+  alias Undoc.Pdf.{Bidi, Cff}
 
   defp fixture(name), do: Undoc.convert_file!(Path.join("test/fixtures", name))
 
@@ -295,14 +295,14 @@ defmodule UndocTest do
 
       content =
         text(50, 688, "Name") <>
-          text(150, 688, "Measured on the first and the second") <>
+          text(170, 688, "Measured on both, twice") <>
           text(50, 674, "Model") <>
           text(150, 674, "Params") <>
           text(250, 674, "Width") <>
           text(350, 674, "Batch") <> Enum.join(rows)
 
       assert Undoc.convert!(pdf_page(content)) =~
-               "| Model | Params | Width | Batch |\n| --- | --- | --- | --- |\n| Small | 120M | 760 | 0.5M |"
+               "| Name Model | Measured on both, twice Params | Measured on both, twice Width | Batch |\n| --- | --- | --- | --- |\n| Small | 120M | 760 | 0.5M |"
     end
 
     test "the parts of a formula are not a table" do
@@ -313,6 +313,36 @@ defmodule UndocTest do
             do: text(x, y, part)
 
       refute Undoc.convert!(pdf_page(content)) =~ "|"
+    end
+
+    test "words split at the end of a line are joined as the document writes them" do
+      lines = ["We require-", "ments a well-", "known form.", "The well-known one."]
+
+      content =
+        for {line, i} <- Enum.with_index(lines), into: "", do: text(50, 700 - i * 14, line)
+
+      assert Undoc.convert!(pdf_page(content)) ==
+               "We requirements a well-known form.\nThe well-known one."
+    end
+
+    test "a compact font file says what its codes draw" do
+      index = fn items ->
+        {offsets, _} = Enum.map_reduce(items, 1, &{&2 + byte_size(&1), &2 + byte_size(&1)})
+        <<length(items)::16, 1, 1>> <> :binary.list_to_bin(offsets) <> Enum.join(items)
+      end
+
+      # Offsets are written with five bytes, so the size doesn't depend on them.
+      build = fn charset, encoding, glyphs ->
+        top = <<29, charset::32, 15, 29, encoding::32, 16, 29, glyphs::32, 17>>
+        <<1, 0, 4, 1>> <> index.(["Font"]) <> index.([top]) <> index.(["gamma"]) <> <<0::16>>
+      end
+
+      start = byte_size(build.(0, 0, 0))
+      # Glyph 1 is the first name of the font's own, drawn by code 65.
+      font = build.(start, start + 3, start + 6) <> <<0, 391::16, 0, 1, 65>> <> index.(["", ""])
+
+      assert Cff.encoding(font) == [{65, "gamma"}]
+      assert Cff.encoding(binary_part(font, 0, 30)) == nil
     end
 
     test "encrypted files open when they need no password" do
