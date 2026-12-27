@@ -3,7 +3,7 @@
 What comes next, in order. Dates are left out on purpose. A file that comes out
 wrong moves its fix up: please open an issue with it, or with one page of it.
 
-## 0.4: tables and text in PDFs
+## 0.4: tables and text in PDFs (done)
 
 - [x] Tables below titles that span several columns, with the titles in the header
 - [x] Fewer formulas and diagrams taken for tables

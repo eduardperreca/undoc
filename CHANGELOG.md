@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Tables in PDFs are found also when a title spans several columns above them.
   The title is added to the name of each column.
