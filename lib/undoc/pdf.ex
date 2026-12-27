@@ -54,16 +54,16 @@ defmodule Undoc.Pdf do
       Enum.find(Map.values(objects), &match?(%{"Type" => {:name, "Catalog"}}, &1)) || %{}
   end
 
-  defp pages(root, get), do: root["Pages"] |> page_tree(%{}, get, MapSet.new())
+  defp pages(root, get), do: page_tree(root["Pages"], %{}, get, [])
 
   # `seen` holds the ancestors, so a tree that loops ends.
   defp page_tree(ref, inherited, get, seen) do
-    with false <- MapSet.member?(seen, ref), %{} = node <- get.(ref) do
+    with false <- ref in seen, %{} = node <- get.(ref) do
       node = Map.merge(inherited, node)
 
       case get.(node["Kids"]) do
         kids when is_list(kids) ->
-          seen = MapSet.put(seen, ref)
+          seen = [ref | seen]
           Enum.flat_map(kids, &page_tree(&1, Map.take(node, ["Resources"]), get, seen))
 
         _ ->
