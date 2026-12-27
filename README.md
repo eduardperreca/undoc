@@ -75,6 +75,14 @@ config :arcana,
   file_parsers: %{".docx" => Undoc.Arcana, ".pptx" => Undoc.Arcana, ".xlsx" => Undoc.Arcana}
 ```
 
+## Guides
+
+- [Getting started](guides/getting_started.md)
+- [Uploads in Phoenix](guides/phoenix_uploads.md)
+- [Documents for RAG](guides/rag.md)
+- [What to expect from PDFs](guides/pdf.md)
+- [Files you don't trust](guides/untrusted_files.md)
+
 ## What it reads
 
 | Format | What you get |

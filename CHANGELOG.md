@@ -8,6 +8,7 @@
 - Words that a hyphen splits at the end of a line are joined.
 - Greek letters and symbols come out right with compact (CFF) fonts too.
 - The parts of a formula or a diagram are taken for a table less often.
+- Guides for the common tasks, and a main page with the public API.
 
 ## 0.3.0
 

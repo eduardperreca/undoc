@@ -21,8 +21,18 @@ defmodule Undoc.MixProject do
         files: ~w(lib mix.exs README.md LICENSE CHANGELOG.md .formatter.exs)
       ],
       docs: [
-        main: "readme",
-        extras: ["README.md", "CHANGELOG.md"],
+        main: "Undoc",
+        extras: [
+          "README.md",
+          "guides/getting_started.md",
+          "guides/phoenix_uploads.md",
+          "guides/rag.md",
+          "guides/pdf.md",
+          "guides/untrusted_files.md",
+          "CHANGELOG.md"
+        ],
+        groups_for_extras: [Guides: ~r"guides/"],
+        groups_for_modules: [Integrations: [Undoc.Arcana]],
         source_url: @source_url,
         source_ref: "v#{@version}"
       ]
