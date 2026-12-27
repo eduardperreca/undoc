@@ -4,7 +4,7 @@ defmodule Undoc.Pdf do
   # where every string lands, and the positions tell spaces, line breaks and
   # paragraphs apart, since a PDF stores none of those.
 
-  alias Undoc.Pdf.{Font, Parser}
+  alias Undoc.Pdf.{Font, Parser, Table}
 
   @identity {1, 0, 0, 1, 0, 0}
   @max_form_depth 8
@@ -33,8 +33,8 @@ defmodule Undoc.Pdf do
     # Fonts are shared between pages, and parsing them is most of the work.
     {texts, _fonts} =
       Enum.map_reduce(pages, %{}, fn page, fonts ->
-        {runs, fonts} = page_runs(page, context, fonts)
-        {runs |> Enum.reverse() |> layout(), fonts}
+        state = draw(page, context, fonts)
+        {state.runs |> Enum.reverse() |> layout(state.edges), state.fonts}
       end)
 
     if Enum.all?(texts, &(&1 == "")), do: raise(Undoc.Error, reason: :no_text)
@@ -77,7 +77,7 @@ defmodule Undoc.Pdf do
     end
   end
 
-  defp page_runs(page, context, fonts) do
+  defp draw(page, context, fonts) do
     content =
       page["Contents"]
       |> context.get.()
@@ -86,9 +86,7 @@ defmodule Undoc.Pdf do
       |> Enum.filter(&match?({:stream, _, _}, &1))
       |> Enum.map_join("\n", context.decode)
 
-    state = new_state(page["Resources"], @identity, fonts, 0)
-    state = run(content, state, context)
-    {state.runs, state.fonts}
+    run(content, new_state(page["Resources"], @identity, fonts, 0), context)
   end
 
   defp new_state(resources, ctm, fonts, depth) do
@@ -99,6 +97,10 @@ defmodule Undoc.Pdf do
       depth: depth,
       stack: [],
       runs: [],
+      # Lines drawn on the page, which may be the borders of a table.
+      edges: [],
+      path: [],
+      point: nil,
       tm: @identity,
       line: @identity,
       font: nil,
@@ -174,14 +176,63 @@ defmodule Undoc.Pdf do
 
         inner = new_state(dict["Resources"] || s.resources, ctm, s.fonts, depth + 1)
         inner = form |> context.decode.() |> run(inner, context)
-        %{s | runs: inner.runs ++ s.runs, fonts: inner.fonts}
+        %{s | runs: inner.runs ++ s.runs, edges: inner.edges ++ s.edges, fonts: inner.fonts}
 
       _ ->
         s
     end
   end
 
+  defp op("m", [x, y], s, _), do: %{s | point: {x, y}}
+
+  defp op("l", [x, y], %{point: {_, _} = from} = s, _),
+    do: %{s | point: {x, y}, path: [{:line, edge(from, {x, y}, s.ctm)} | s.path]}
+
+  defp op("re", [x, y, w, h], s, _) do
+    corners = [{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}, {x, y}]
+    sides = for [a, b] <- Enum.chunk_every(corners, 2, 1, :discard), do: edge(a, b, s.ctm)
+    %{s | point: {x, y}, path: [{:box, sides} | s.path]}
+  end
+
+  defp op(op, _, s, _) when op in ~w(S s B B* b b*) do
+    edges = Enum.flat_map(s.path, fn {_, edges} -> List.wrap(edges) end)
+    %{s | edges: Enum.reject(edges, &is_nil/1) ++ s.edges, path: []}
+  end
+
+  # Many programs draw a line as a filled box that is very thin.
+  defp op(op, _, s, _) when op in ~w(f F f*) do
+    edges = for {:box, sides} <- s.path, edge = thin(sides), do: edge
+    %{s | edges: edges ++ s.edges, path: []}
+  end
+
+  defp op("n", _, s, _), do: %{s | path: []}
   defp op(_op, _args, state, _context), do: state
+
+  # {:h, y, left, right} or {:v, x, bottom, top} on the page, nil if slanted.
+  defp edge(from, to, ctm) do
+    {x1, y1} = point(from, ctm)
+    {x2, y2} = point(to, ctm)
+
+    cond do
+      abs(y1 - y2) < 1 -> {:h, y1, min(x1, x2), max(x1, x2)}
+      abs(x1 - x2) < 1 -> {:v, x1, min(y1, y2), max(y1, y2)}
+      true -> nil
+    end
+  end
+
+  defp point({x, y}, {a, b, c, d, e, f}), do: {a * x + c * y + e, b * x + d * y + f}
+
+  @thin 2.5
+
+  defp thin(sides) do
+    if Enum.all?(sides) do
+      longest = {kind, _, _, _} = Enum.max_by(sides, &length_of/1)
+      across = Enum.find(sides, fn {other, _, _, _} -> other != kind end)
+      if across == nil or length_of(across) <= @thin, do: longest
+    end
+  end
+
+  defp length_of({_, _, from, to}), do: to - from
 
   defp resource(state, kind, name, context) do
     with %{} = resources <- context.get.(state.resources),
@@ -238,9 +289,17 @@ defmodule Undoc.Pdf do
 
   defp advance(state, x), do: %{state | tm: multiply({1, 0, 0, 1, x, 0}, state.tm)}
 
-  defp layout(runs) do
+  defp layout(runs, edges) do
+    {runs, tables} =
+      runs
+      |> Enum.with_index(fn run, i -> Map.put(run, :at, i) end)
+      |> Table.extract(edges)
+
     runs
+    |> Enum.sort_by(& &1.at)
     |> blocks()
+    |> Enum.concat(tables)
+    |> Enum.sort_by(& &1.at)
     |> reading_order()
     |> Enum.map_join("\n\n", & &1.text)
     |> String.replace(~r/[ \t\x{A0}]+/u, " ")
@@ -273,6 +332,7 @@ defmodule Undoc.Pdf do
   defp grow(nil, _gap, run) do
     %{
       text: run.text,
+      at: run.at,
       angle: run.angle,
       left: run.x,
       right: run.x + run.width,

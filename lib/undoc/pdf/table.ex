@@ -1,0 +1,370 @@
+defmodule Undoc.Pdf.Table do
+  @moduledoc false
+  # Finds tables on a page, in two ways: from the lines drawn around the cells,
+  # and, where there are none, from text that lines up in columns.
+  #
+  # `extract/2` gives the runs that belong to no table, and one block per table
+  # with its Markdown and the area it covers.
+
+  alias Undoc.Table
+
+  # Points that count as touching.
+  @snap 3
+  # ponytail: a page with more lines than this is a drawing, and pairing them
+  # all is quadratic. Index them by position if real tables ever hit it.
+  @max_edges 1500
+  @upright {10, 0}
+
+  def extract(runs, edges) do
+    {runs, ruled} = ruled(runs, edges)
+    {runs, aligned} = aligned(runs)
+    {runs, ruled ++ aligned}
+  end
+
+  # Tables with lines. `edges` are {:h, y, x1, x2} and {:v, x, y1, y2}.
+  defp ruled(runs, edges) when length(edges) > @max_edges, do: {runs, []}
+
+  defp ruled(runs, edges) do
+    edges
+    |> Enum.uniq()
+    |> components()
+    |> Enum.reduce({runs, []}, fn edges, {runs, tables} ->
+      with %{} = grid <- grid(edges),
+           {inside, outside} = Enum.split_with(runs, &in_grid?(&1, grid)),
+           {:ok, table} <- ruled_table(inside, grid) do
+        {outside, [table | tables]}
+      else
+        _ -> {runs, tables}
+      end
+    end)
+  end
+
+  # Groups of lines that touch each other, directly or through others.
+  defp components([]), do: []
+
+  defp components([edge | rest]) do
+    {component, rest} = connected([edge], rest, [])
+    [component | components(rest)]
+  end
+
+  defp connected([], rest, component), do: {component, rest}
+
+  defp connected([edge | queue], rest, component) do
+    {touching, rest} = Enum.split_with(rest, &touch?(edge, &1))
+    connected(touching ++ queue, rest, [edge | component])
+  end
+
+  defp touch?({:h, y, x1, x2}, {:v, x, y1, y2}),
+    do: within?(x, x1, x2) and within?(y, y1, y2)
+
+  defp touch?({:v, _, _, _} = v, {:h, _, _, _} = h), do: touch?(h, v)
+
+  # Lines are often drawn one cell at a time.
+  defp touch?({kind, a, from1, to1}, {kind, b, from2, to2}),
+    do: abs(a - b) <= @snap and from1 <= to2 + @snap and from2 <= to1 + @snap
+
+  defp within?(n, from, to), do: n >= from - @snap and n <= to + @snap
+
+  defp grid(edges) do
+    {horizontal, vertical} = Enum.split_with(edges, &(elem(&1, 0) == :h))
+    # The ends of the lines count too: many tables have no outer border.
+    xs = cluster(Enum.map(vertical, &elem(&1, 1)) ++ ends(horizontal))
+    ys = Enum.reverse(cluster(Enum.map(horizontal, &elem(&1, 1)) ++ ends(vertical)))
+
+    # One box, or a row of them, is more often a frame than a table.
+    if vertical != [] and horizontal != [] and length(xs) >= 3 and length(ys) >= 3,
+      do: %{xs: xs, ys: ys, horizontal: horizontal, vertical: vertical}
+  end
+
+  defp ends([]), do: []
+
+  defp ends(edges) do
+    [edges |> Enum.map(&elem(&1, 2)) |> Enum.min(), edges |> Enum.map(&elem(&1, 3)) |> Enum.max()]
+  end
+
+  # Positions closer than the snap distance become one, in increasing order.
+  defp cluster(positions) do
+    positions
+    |> Enum.sort()
+    |> Enum.reduce([], fn
+      position, [last | _] = acc when position - last <= @snap -> acc
+      position, acc -> [position | acc]
+    end)
+    |> Enum.reverse()
+  end
+
+  defp in_grid?(run, grid) do
+    {x, y} = center(run)
+
+    run.angle == @upright and x > hd(grid.xs) and x < List.last(grid.xs) and
+      y < hd(grid.ys) and y > List.last(grid.ys)
+  end
+
+  defp center(run), do: {run.x + run.width / 2, run.y + run.size * 0.3}
+
+  defp ruled_table(runs, grid) do
+    groups =
+      Enum.group_by(runs, fn run ->
+        {x, y} = center(run)
+        column = Enum.count(grid.xs, &(&1 <= x)) - 1
+        row = Enum.count(grid.ys, &(&1 >= y)) - 1
+        merged(row, column, grid)
+      end)
+
+    if not Enum.any?(groups, fn {_, runs} -> columns_inside?(runs) end),
+      do: ruled_block(groups, grid)
+  end
+
+  # Forms use a few lines to frame whole sections. Their text has columns of
+  # its own, which one cell would run together.
+  defp columns_inside?(runs), do: Enum.count(lines(runs), &match?([_, _ | _], cells(&1))) >= 2
+
+  defp ruled_block(groups, grid) do
+    texts =
+      for {position, runs} <- groups,
+          lines = runs |> lines() |> Enum.map(&line_text/1) |> Enum.reject(&(&1 == "")),
+          lines != [],
+          into: %{},
+          do: {position, lines}
+
+    columns = texts |> Enum.map(fn {{_, column}, _} -> column end) |> Enum.uniq() |> Enum.sort()
+
+    rows =
+      texts
+      |> Enum.group_by(fn {{row, _}, _} -> row end, fn {{_, column}, lines} -> {column, lines} end)
+      |> Enum.sort()
+      |> Enum.flat_map(fn {_, cells} -> cells |> Map.new() |> split_row() end)
+      |> Enum.map(fn cells -> Enum.map(columns, &Map.get(cells, &1, "")) end)
+
+    if length(rows) >= 2 and length(columns) >= 2 and filled?(rows) do
+      {:ok,
+       %{
+         text: Table.render(rows),
+         at: first_at(for {_, runs} <- groups, run <- runs, do: run),
+         angle: @upright,
+         left: hd(grid.xs),
+         right: List.last(grid.xs),
+         bottom: List.last(grid.ys),
+         top: hd(grid.ys)
+       }}
+    end
+  end
+
+  # Some tables draw lines around the header only. When all the cells of a row
+  # have the same number of lines, those are rows. Two lines may also be one
+  # wrapped text, unless a column holds only numbers.
+  defp split_row(cells) do
+    counts = cells |> Map.values() |> Enum.map(&length/1) |> Enum.uniq()
+    numbers? = Enum.any?(cells, fn {_, lines} -> Enum.all?(lines, &number?/1) end)
+
+    case counts do
+      [count] when map_size(cells) >= 2 and (count >= 3 or (count == 2 and numbers?)) ->
+        Enum.map(0..(count - 1), &nth_line(cells, &1))
+
+      _ ->
+        [join_lines(cells)]
+    end
+  end
+
+  defp nth_line(cells, i), do: Map.new(cells, fn {c, lines} -> {c, Enum.at(lines, i)} end)
+  defp join_lines(cells), do: Map.new(cells, fn {c, lines} -> {c, Enum.join(lines, " ")} end)
+
+  defp number?(text), do: text =~ ~r/\A[-+−$€£]?\d[\d.,]*%?\z/u
+
+  # Labels of a diagram line up too, but leave most of the grid empty.
+  defp filled?(rows) do
+    cells = List.flatten(rows)
+    Enum.count(cells, &(&1 != "")) * 2 > length(cells)
+  end
+
+  defp first_at(runs), do: runs |> Enum.map(& &1.at) |> Enum.min()
+
+  # Where no line separates two cells they are one, named by its top left.
+  defp merged(row, column, grid) do
+    y = (Enum.at(grid.ys, row) + Enum.at(grid.ys, row + 1)) / 2
+    x = (Enum.at(grid.xs, column) + Enum.at(grid.xs, column + 1)) / 2
+
+    cond do
+      column > 0 and not line?(grid.vertical, Enum.at(grid.xs, column), y) ->
+        merged(row, column - 1, grid)
+
+      row > 0 and not line?(grid.horizontal, Enum.at(grid.ys, row), x) ->
+        merged(row - 1, column, grid)
+
+      true ->
+        {row, column}
+    end
+  end
+
+  defp line?(edges, position, across) do
+    Enum.any?(edges, fn {_, at, from, to} ->
+      abs(at - position) <= @snap and across >= from and across <= to
+    end)
+  end
+
+  # Tables without lines: rows of at least three short texts that share columns.
+  # Two rows are enough when there are more columns.
+  @min_columns 3
+  @max_cell 50
+  @max_typical_cell 22
+
+  defp aligned(runs) do
+    {upright, others} = Enum.split_with(runs, &(&1.angle == @upright))
+
+    tables =
+      upright
+      |> lines()
+      |> Enum.map(&cells/1)
+      |> candidates()
+      |> Enum.flat_map(&aligned_table/1)
+
+    used = for {_, cells} <- tables, cell <- cells, run <- cell.runs, into: MapSet.new(), do: run
+
+    if tables == [] do
+      {runs, []}
+    else
+      {Enum.reject(upright, &MapSet.member?(used, &1)) ++ others, Enum.map(tables, &elem(&1, 0))}
+    end
+  end
+
+  # Runs on the same baseline, from the top of the page, left to right.
+  defp lines(runs) do
+    runs
+    |> Enum.sort_by(&(-&1.y))
+    |> Enum.chunk_while(
+      [],
+      fn
+        run, [] -> {:cont, [run]}
+        run, [last | _] = line when last.y - run.y < run.size * 0.4 -> {:cont, [run | line]}
+        run, line -> {:cont, line, [run]}
+      end,
+      fn line -> {:cont, line, []} end
+    )
+    |> Enum.reject(&(&1 == []))
+    |> Enum.map(fn line -> Enum.sort_by(line, & &1.x) end)
+  end
+
+  defp line_text([first | rest]) do
+    {text, _} =
+      Enum.reduce(rest, {[first.text], first}, fn run, {text, last} ->
+        space = if run.x - (last.x + last.width) > run.size * 0.15, do: " ", else: ""
+        {[text, space, run.text], run}
+      end)
+
+    text |> IO.iodata_to_binary() |> String.replace(~r/\s+/u, " ") |> String.trim()
+  end
+
+  # Splits a line where the gap is wider than any space between words.
+  defp cells(line) do
+    line
+    |> Enum.reject(&(String.trim(&1.text) == ""))
+    |> Enum.chunk_while(
+      [],
+      fn
+        run, [last | _] = cell when run.x - (last.x + last.width) > last.size * 1.2 ->
+          {:cont, cell(cell), [run]}
+
+        run, cell ->
+          {:cont, [run | cell]}
+      end,
+      fn
+        [] -> {:cont, []}
+        cell -> {:cont, cell(cell), []}
+      end
+    )
+  end
+
+  defp cell([last | _] = reversed) do
+    [first | _] = runs = Enum.reverse(reversed)
+
+    %{
+      runs: runs,
+      text: line_text(runs),
+      left: first.x,
+      right: last.x + last.width,
+      y: first.y,
+      size: first.size
+    }
+  end
+
+  # Consecutive lines with two cells or more, close enough to be one table.
+  defp candidates(lines) do
+    lines
+    |> Enum.chunk_while(
+      [],
+      fn
+        [_, _ | _] = line, [] ->
+          {:cont, [line]}
+
+        [_, _ | _] = line, [last | _] = acc ->
+          if near?(last, line), do: {:cont, [line | acc]}, else: {:cont, acc, [line]}
+
+        _line, acc ->
+          {:cont, acc, []}
+      end,
+      fn acc -> {:cont, acc, []} end
+    )
+    |> Enum.map(&Enum.reverse/1)
+    |> Enum.filter(&(length(&1) >= 2))
+  end
+
+  defp near?([above | _], [below | _]), do: above.y - below.y < max(above.size, below.size) * 3.5
+
+  defp aligned_table(lines) do
+    cells = List.flatten(lines)
+    columns = columns(cells)
+    lengths = cells |> Enum.map(&String.length(&1.text)) |> Enum.sort()
+
+    # Two texts of a line in one column mean that the columns aren't real, and
+    # long texts mean prose set in columns.
+    table? =
+      length(columns) >= @min_columns and length(lines) + length(columns) >= 6 and
+        List.last(lengths) <= @max_cell and
+        Enum.at(lengths, div(length(lengths), 2)) <= @max_typical_cell and
+        Enum.count(lines, &(length(&1) >= @min_columns)) >= 2 and
+        Enum.all?(lines, fn line -> line |> Enum.map(&column(&1, columns)) |> unique?() end)
+
+    with true <- table?,
+         rows = aligned_rows(lines, columns),
+         true <- filled?(rows) do
+      [{aligned_block(rows, cells), cells}]
+    else
+      _ -> []
+    end
+  end
+
+  defp unique?(list), do: Enum.uniq(list) == list
+
+  # The horizontal ranges that cells cover, overlapping ones joined.
+  defp columns(cells) do
+    cells
+    |> Enum.map(&{&1.left, &1.right})
+    |> Enum.sort()
+    |> Enum.reduce([], fn
+      {left, right}, [{from, to} | rest] when left <= to -> [{from, max(to, right)} | rest]
+      range, acc -> [range | acc]
+    end)
+    |> Enum.reverse()
+  end
+
+  defp column(cell, columns), do: Enum.find_index(columns, fn {_, to} -> cell.left <= to end)
+
+  defp aligned_rows(lines, columns) do
+    for line <- lines do
+      texts = Map.new(line, &{column(&1, columns), &1.text})
+      Enum.map(0..(length(columns) - 1), &Map.get(texts, &1, ""))
+    end
+  end
+
+  defp aligned_block(rows, cells) do
+    %{
+      text: Table.render(rows),
+      at: cells |> Enum.flat_map(& &1.runs) |> first_at(),
+      angle: @upright,
+      left: cells |> Enum.map(& &1.left) |> Enum.min(),
+      right: cells |> Enum.map(& &1.right) |> Enum.max(),
+      bottom: cells |> Enum.map(& &1.y) |> Enum.min(),
+      top: cells |> Enum.map(&(&1.y + &1.size)) |> Enum.max()
+    }
+  end
+end
