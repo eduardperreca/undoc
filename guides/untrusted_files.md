@@ -1,0 +1,41 @@
+# Files you don't trust
+
+A document from a stranger is input like any other. This is what `undoc` does
+about it, and what is left to you.
+
+## What the library does
+
+- **Compressed data has a limit.** Office files, EPUB, ZIP and most PDFs are
+  compressed, and a small file can expand to gigabytes. `undoc` stops at
+  `:max_size`, 256 MiB by default, counting what really comes out and not the
+  size the file declares. The result is `reason: :too_large`.
+- **Archives inside archives are skipped.** They are how zip bombs multiply.
+- **XML entities are refused**, so a file can't use them to read your disk or to
+  expand without end.
+- **Nothing is fetched.** Links and images in a document are never opened.
+- **Damaged files are errors.** `Undoc.convert/2` returns
+  `{:error, %Undoc.Error{}}` instead of taking your process down.
+
+## What is left to you
+
+**Time.** A valid file can still be slow to read. Run the conversion in a task
+with a timeout, as in [Uploads in Phoenix](phoenix_uploads.md).
+
+**Memory.** Choose a `:max_size` that fits your server and the number of
+conversions that run at once:
+
+```elixir
+Undoc.convert(binary, max_size: 50_000_000)
+```
+
+**Concurrency.** Put conversions in a queue with a limit, such as an Oban queue,
+instead of starting one for each request.
+
+**The output.** The Markdown contains what the author wrote. Sanitize it before
+you show it as HTML, and treat it as data in a prompt.
+
+## Reporting a problem
+
+If a file makes `undoc` raise, hang, or use far more memory than `:max_size`,
+please report it. If the problem could be used against others, write in the issue
+only that you found one, without the file.
