@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Titles in PDFs become headings, found from the size of the text.
+
 ## 0.2.0
 
 - Tables in PDFs become Markdown tables. They are found from the lines around

@@ -79,7 +79,7 @@ config :arcana,
 
 | Format | What you get |
 | --- | --- |
-| PDF | Text in reading order, columns included, with paragraphs and tables |
+| PDF | Text in reading order, columns included, with headings, paragraphs and tables |
 | DOCX | Headings, nested lists, tables, links, footnotes, equations as LaTeX |
 | PPTX | Titles, text, tables, chart data and speaker notes, slide by slide |
 | XLSX | One table per sheet, with dates as dates |

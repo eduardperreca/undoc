@@ -247,6 +247,18 @@ defmodule UndocTest do
       refute Undoc.convert!(pdf_page(content)) =~ "|"
     end
 
+    test "titles come from the font size" do
+      line = fn size, y, text -> "BT /F1 #{size} Tf 50 #{y} Td (#{text}) Tj ET\n" end
+
+      content =
+        line.(20, 700, "The title") <>
+          line.(14, 660, "A section") <>
+          line.(10, 645, "Body text right below its title.") <> line.(10, 633, "And more of it.")
+
+      assert Undoc.convert!(pdf_page(content)) ==
+               "# The title\n\n## A section\n\nBody text right below its title.\nAnd more of it."
+    end
+
     test "encrypted files and files without text are errors" do
       assert {:error, %{reason: :encrypted}} = Undoc.convert(pdf([], "/Encrypt 9 0 R"))
       assert {:error, %{reason: :no_text}} = Undoc.convert(pdf_page("0 0 m 9 9 l S"))
