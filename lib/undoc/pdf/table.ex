@@ -189,8 +189,9 @@ defmodule Undoc.Pdf.Table do
 
   defp figures?(row) do
     filled = Enum.reject(row, &(&1 == ""))
-    figures = Enum.count(filled, &(&1 =~ ~r/\A\D{0,2}\d[\d.,]*\D{0,2}\z/u))
-    figures * 2 > length(filled)
+    figures = Enum.count(filled, &(&1 =~ ~r/\A(\D{0,2}\d[\d.,]*\D{0,2}|[-–—])\z/u))
+    # Half is enough: the first cell of a row of data is often its name.
+    figures > 0 and figures * 2 >= length(filled)
   end
 
   # The first column of a Hebrew or Arabic table is the one on the right.
@@ -282,13 +283,13 @@ defmodule Undoc.Pdf.Table do
   end
 
   # Splits a line where the gap is wider than any space between words.
-  defp cells(line) do
+  defp cells(line, gap \\ 1.2) do
     line
     |> Enum.reject(&(String.trim(&1.text) == ""))
     |> Enum.chunk_while(
       [],
       fn
-        run, [last | _] = cell when run.x - (last.x + last.width) > last.size * 1.2 ->
+        run, [last | _] = cell when run.x - (last.x + last.width) > last.size * gap ->
           {:cont, cell(cell), [run]}
 
         run, cell ->
@@ -382,7 +383,12 @@ defmodule Undoc.Pdf.Table do
 
   defp titled(rows, titles, columns) do
     pairs =
-      for line <- titles, cell <- line, column <- covered(cell, columns), do: {column, cell.text}
+      for line <- titles,
+          # Titles of neighbouring columns can be closer than cells of data.
+          cells = line |> Enum.flat_map(& &1.runs) |> cells(0.6),
+          cell <- cells,
+          column <- covered(cell, cells -- [cell], columns),
+          do: {column, cell.text}
 
     texts = Enum.group_by(pairs, &elem(&1, 0), &elem(&1, 1))
     {names, rows} = if figures?(hd(rows)), do: {nil, rows}, else: {hd(rows), tl(rows)}
@@ -395,18 +401,48 @@ defmodule Undoc.Pdf.Table do
     [header | rows]
   end
 
-  # A title centred over two columns may touch neither.
-  defp covered(cell, columns) do
+  # The columns a title belongs to: the one it is over, or, when it is over more
+  # or between two, all those it is centred on that no other title is over.
+  defp covered(title, others, columns) do
     indexed = Enum.with_index(columns)
-    over = for {{from, to}, i} <- indexed, cell.left < to and cell.right > from, do: i
+
+    case touched(title, indexed) do
+      [column] ->
+        [column]
+
+      touched ->
+        taken = Enum.flat_map(others, &touched(&1, indexed))
+        centred(title, touched, taken, indexed) || touched
+    end
+  end
+
+  defp touched(title, indexed) do
+    over = for {{from, to}, i} <- indexed, title.left < to and title.right > from, do: i
 
     if over == [] do
-      before = for {{_, to}, i} <- indexed, to <= cell.left, do: i
-      next = for {{from, _}, i} <- indexed, from >= cell.right, do: i
+      before = for {{_, to}, i} <- indexed, to <= title.left, do: i
+      next = for {{from, _}, i} <- indexed, from >= title.right, do: i
       Enum.take(before, -1) ++ Enum.take(next, 1)
     else
       over
     end
+  end
+
+  # The widest group of columns with the title in its middle.
+  defp centred(title, touched, taken, indexed) do
+    middle = (title.left + title.right) / 2
+    {least, most} = Enum.min_max(touched)
+
+    groups =
+      for {{from, _}, first} <- indexed,
+          first <= least,
+          {{_, to}, last} <- indexed,
+          last >= most,
+          Enum.all?(first..last, &(&1 in touched or &1 not in taken)),
+          abs((from + to) / 2 - middle) <= title.size * 1.5,
+          do: Enum.to_list(first..last)
+
+    Enum.max_by(groups, &length/1, fn -> nil end)
   end
 
   defp aligned_table(lines) do
