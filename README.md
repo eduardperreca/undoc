@@ -1,6 +1,7 @@
 # undoc
 
 [![CI](https://github.com/eduardperreca/undoc/actions/workflows/ci.yml/badge.svg)](https://github.com/eduardperreca/undoc/actions/workflows/ci.yml)
+[![Hex.pm](https://img.shields.io/hexpm/v/undoc.svg)](https://hex.pm/packages/undoc)
 
 Turn PDF, Word, PowerPoint, Excel, EPUB and HTML files into Markdown that an
 LLM can read. A port of Microsoft's
@@ -34,7 +35,7 @@ iex> IO.puts(markdown)
 
 ```elixir
 # mix.exs
-{:undoc, github: "eduardperreca/undoc"}
+{:undoc, "~> 0.2"}
 ```
 
 It needs Elixir 1.18 or later. [Floki](https://hex.pm/packages/floki) is the
@@ -61,7 +62,7 @@ end)
 From the shell:
 
 ```sh
-mix escript.install github eduardperreca/undoc
+mix escript.install hex undoc
 undoc report.docx > report.md
 ```
 
