@@ -1,0 +1,253 @@
+defmodule Undoc.Html do
+  @moduledoc false
+  # HTML to Markdown. DOCX and feeds come through here too: they build the same
+  # `{tag, attrs, children}` nodes and call `render/1`. A `{:raw, markdown}`
+  # node is copied without escaping.
+
+  import Undoc.Xml, only: [attr: 2]
+
+  @skip ~w(script style head template title meta link)
+  @blocks ~w(address article aside body details dd div dl dt fieldset figcaption figure footer
+             form header html main nav section summary p)
+
+  def convert(html, _opts) do
+    {:ok, document} = html |> Undoc.Text.decode() |> Floki.parse_document()
+
+    case Floki.find(document, "body") do
+      [{_, _, nodes} | _] -> render(nodes)
+      [] -> render(document)
+    end
+  end
+
+  def render(nodes) do
+    nodes |> inner(false) |> String.replace(~r/[ \t]+$/m, "") |> String.trim()
+  end
+
+  defp inner(nodes, pre?), do: nodes |> Enum.map(&node(&1, pre?)) |> join()
+
+  defp node(text, true) when is_binary(text), do: text
+
+  defp node(text, false) when is_binary(text) do
+    text |> String.replace(~r/[ \t\r\n\f]+/, " ") |> String.replace(~r/[*_]/, "\\\\\\0")
+  end
+
+  defp node({:raw, markdown}, _), do: markdown
+  defp node({tag, _, _}, _) when tag in @skip, do: ""
+  defp node({"br", _, _}, _), do: "\n"
+  defp node({"pre", _, nodes}, _), do: fence(inner(nodes, true))
+  defp node({_, _, nodes}, true), do: inner(nodes, true)
+  defp node({"hr", _, _}, _), do: block("---")
+  defp node({"img", attrs, _}, _), do: image(attrs)
+  defp node({"a", attrs, nodes}, _), do: link(inner(nodes, false), attrs)
+  defp node({tag, _, nodes}, _) when tag in ~w(b strong), do: wrap(inner(nodes, false), "**")
+  defp node({tag, _, nodes}, _) when tag in ~w(i em), do: wrap(inner(nodes, false), "*")
+  defp node({tag, _, nodes}, _) when tag in ~w(s del strike), do: wrap(inner(nodes, false), "~~")
+  defp node({tag, _, nodes}, _) when tag in ~w(code kbd samp), do: code(inner(nodes, true))
+
+  defp node({<<"h", n>>, _, nodes}, _) when n in ?1..?6 do
+    case nodes |> inner(false) |> one_line() do
+      "" -> ""
+      text -> block(String.duplicate("#", n - ?0) <> " " <> text)
+    end
+  end
+
+  defp node({"blockquote", _, nodes}, _) do
+    case nodes |> inner(false) |> String.trim() do
+      "" -> ""
+      text -> block("> " <> String.replace(text, "\n", "\n> "))
+    end
+  end
+
+  defp node({tag, attrs, nodes}, _) when tag in ~w(ul ol), do: list(tag, attrs, nodes)
+  defp node({"li", _, _} = li, _), do: list("ul", [], [li])
+
+  defp node({"table", _, nodes}, _) do
+    nodes |> rows() |> grid() |> Undoc.Table.render() |> block()
+  end
+
+  defp node({"input", attrs, _}, _) do
+    cond do
+      attr(attrs, "type") != "checkbox" -> ""
+      attr(attrs, "checked") -> "[x] "
+      true -> "[ ] "
+    end
+  end
+
+  defp node({tag, _, nodes}, _) when tag in @blocks do
+    nodes |> inner(false) |> String.trim() |> block()
+  end
+
+  defp node({tag, _, nodes}, _) when is_binary(tag), do: inner(nodes, false)
+  # Comments, doctypes and processing instructions.
+  defp node(_other, _), do: ""
+
+  defp block(""), do: ""
+  defp block(text), do: "\n\n" <> text <> "\n\n"
+
+  # Joins rendered siblings so that the line breaks around blocks collapse
+  # instead of adding up, without touching the inside of any of them.
+  defp join(pieces) do
+    {text, pending} =
+      Enum.reduce(pieces, {[], 0}, fn piece, {acc, pending} ->
+        body = String.trim_leading(piece, "\n")
+        lead = byte_size(piece) - byte_size(body)
+        body = if pending + lead > 0, do: String.trim_leading(body, " "), else: body
+
+        if body == "" do
+          {acc, min(pending + lead, 2)}
+        else
+          trimmed = String.trim_trailing(body, "\n")
+          breaks = min(max(pending, lead), 2)
+          {[acc, String.duplicate("\n", breaks), trimmed], byte_size(body) - byte_size(trimmed)}
+        end
+      end)
+
+    IO.iodata_to_binary([text, String.duplicate("\n", pending)])
+  end
+
+  # Emphasis markers must touch the text, so spaces move outside of them.
+  defp wrap(text, marker) do
+    trimmed = String.trim(text)
+
+    if trimmed == "" or String.contains?(trimmed, "\n\n") do
+      text
+    else
+      [before, rest] = String.split(text, trimmed, parts: 2)
+      before <> marker <> trimmed <> marker <> rest
+    end
+  end
+
+  defp one_line(text), do: text |> String.replace(~r/\s*\n\s*/, " ") |> String.trim()
+
+  defp code(text) do
+    text = one_line(text)
+
+    cond do
+      text == "" -> ""
+      String.contains?(text, "`") -> "`` #{text} ``"
+      true -> "`#{text}`"
+    end
+  end
+
+  defp fence(text) do
+    text = text |> String.trim_leading("\n") |> String.trim_trailing()
+    ticks = if String.contains?(text, "```"), do: "````", else: "```"
+    if text == "", do: "", else: block("#{ticks}\n#{text}\n#{ticks}")
+  end
+
+  # Links to anything but the web or a path (javascript:, data:) keep the text.
+  defp link(text, attrs) do
+    href = String.trim(attr(attrs, "href") || "")
+
+    cond do
+      String.trim(text) == "" -> text
+      href == "" -> text
+      href =~ ~r/\A[a-z][a-z0-9+.-]*:/i and not (href =~ ~r/\A(https?|file):/i) -> text
+      unescape(text) == href -> "<#{href}>"
+      true -> linked(text, one_line(text), url(href) <> title(attrs))
+    end
+  end
+
+  defp unescape(text), do: text |> String.trim() |> String.replace("\\", "")
+
+  defp linked(text, label, target) do
+    lead = if text =~ ~r/\A\s/, do: " ", else: ""
+    trail = if text =~ ~r/\s\z/, do: " ", else: ""
+    "#{lead}[#{label}](#{target})#{trail}"
+  end
+
+  defp image(attrs) do
+    src = attr(attrs, "src") || ""
+    lazy = attr(attrs, "data-src")
+    src = if lazy && (src == "" or data_uri?(src)), do: lazy, else: src
+    src = if data_uri?(src), do: hd(String.split(src, ",")) <> "...", else: url(src)
+    alt = one_line(attr(attrs, "alt") || "")
+    if src == "" and alt == "", do: "", else: "![#{alt}](#{src}#{title(attrs)})"
+  end
+
+  defp data_uri?(src), do: src =~ ~r/\Adata:/i
+
+  defp title(attrs) do
+    case attr(attrs, "title") do
+      title when title in [nil, ""] -> ""
+      title -> ~s( "#{title |> one_line() |> String.replace("\"", "\\\"")}")
+    end
+  end
+
+  defp url(url) do
+    url
+    |> String.replace(~r/\s/, "%20")
+    |> String.replace("(", "%28")
+    |> String.replace(")", "%29")
+  end
+
+  defp list(tag, attrs, nodes) do
+    start =
+      case Integer.parse(attr(attrs, "start") || "1") do
+        {n, _} -> n
+        :error -> 1
+      end
+
+    items =
+      for {"li", _, item} <- nodes,
+          text = item |> inner(false) |> String.trim(),
+          text != "",
+          do: text
+
+    items
+    |> Enum.with_index(start)
+    |> Enum.map_join("\n", fn {text, n} ->
+      marker = if tag == "ol", do: "#{n}. ", else: "* "
+      # A nested list sits right under its item's text.
+      text = String.replace(text, ~r/\n\n(?=(\* |\d+\. ))/, "\n")
+      marker <> String.replace(text, "\n", "\n" <> String.duplicate(" ", byte_size(marker)))
+    end)
+    |> block()
+  end
+
+  defp rows(nodes) do
+    Enum.flat_map(nodes, fn
+      {"tr", _, cells} -> [for({tag, _, _} = cell when tag in ~w(td th) <- cells, do: cell)]
+      {tag, _, nodes} when tag in ~w(thead tbody tfoot) -> rows(nodes)
+      _ -> []
+    end)
+  end
+
+  # Expands colspan and rowspan into empty cells so that columns line up.
+  # `held` maps a column to the number of rows a cell above still covers.
+  defp grid(rows) do
+    {rows, _held} =
+      Enum.map_reduce(rows, %{}, fn cells, held -> grid_row(cells, 0, held, %{}, []) end)
+
+    Enum.reject(rows, &(&1 == []))
+  end
+
+  defp grid_row(cells, column, held, next, acc) do
+    case {held, cells} do
+      {%{^column => n}, _} ->
+        next = if n > 1, do: Map.put(next, column, n - 1), else: next
+        grid_row(cells, column + 1, Map.delete(held, column), next, ["" | acc])
+
+      {_, [{_, attrs, nodes} | cells]} ->
+        colspan = span(attrs, "colspan")
+        rowspan = span(attrs, "rowspan")
+        columns = column..(column + colspan - 1)
+
+        next =
+          if rowspan > 1, do: Map.merge(next, Map.new(columns, &{&1, rowspan - 1})), else: next
+
+        acc = List.duplicate("", colspan - 1) ++ [inner(nodes, false) | acc]
+        grid_row(cells, column + colspan, Map.drop(held, Enum.to_list(columns)), next, acc)
+
+      {_, []} ->
+        {Enum.reverse(acc), Map.merge(held, next)}
+    end
+  end
+
+  defp span(attrs, key) do
+    case Integer.parse(attr(attrs, key) || "1") do
+      {n, _} -> n |> max(1) |> min(100)
+      :error -> 1
+    end
+  end
+end
