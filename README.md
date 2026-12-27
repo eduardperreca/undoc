@@ -65,11 +65,20 @@ mix escript.install github eduardperreca/undoc
 undoc report.docx > report.md
 ```
 
+With [Arcana](https://github.com/georgeguimaraes/arcana), to ingest PDFs without
+Poppler and Office files at all, with page numbers in the citations:
+
+```elixir
+config :arcana,
+  pdf_parser: Undoc.Arcana,
+  file_parsers: %{".docx" => Undoc.Arcana, ".pptx" => Undoc.Arcana, ".xlsx" => Undoc.Arcana}
+```
+
 ## What it reads
 
 | Format | What you get |
 | --- | --- |
-| PDF | Text in reading order, columns included, with paragraphs |
+| PDF | Text in reading order, columns included, with paragraphs and tables |
 | DOCX | Headings, nested lists, tables, links, footnotes, equations as LaTeX |
 | PPTX | Titles, text, tables, chart data and speaker notes, slide by slide |
 | XLSX | One table per sheet, with dates as dates |
@@ -107,7 +116,10 @@ differences are on purpose:
 
 Not here yet:
 
-- **Tables in PDFs.** Their text comes out line by line. MarkItDown rebuilds some.
+- **Every table in a PDF.** A PDF doesn't say where its tables are. They are
+  found from the lines around the cells, or from text that lines up in three or
+  more columns. The rest comes out as lines of text, and now and then a diagram
+  is taken for a table.
 - **Scanned PDFs.** There is no OCR: you get `reason: :no_text`.
 - **PDFs with a password**, and CJK fonts that carry no Unicode map.
 - `.xls`, Outlook `.msg`, audio, image captions, YouTube and other URLs.
