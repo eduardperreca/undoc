@@ -113,7 +113,7 @@ Not here yet:
 - Text encodings other than UTF-8, UTF-16 and Latin-1.
 
 If you need those today and can ship a NIF,
-[kreuzberg](https://hex.pm/packages/kreuzberg) covers more formats.
+[xberg](https://hex.pm/packages/xberg) covers more formats.
 
 ## License
 
