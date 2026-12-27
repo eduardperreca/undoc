@@ -374,6 +374,27 @@ defmodule UndocTest do
       assert {:error, %{reason: :too_large}} = Undoc.convert(page, max_size: 1_000_000)
     end
 
+    test "the limit is for all the streams of a pdf together" do
+      form = fn number, next ->
+        draw = String.duplicate("/F Do ", 10)
+
+        "#{number} 0 obj << /Subtype /Form /Resources << /XObject << /F #{next} 0 R >> >> " <>
+          "/Length #{byte_size(draw)} >> stream\n#{draw}\nendstream endobj\n"
+      end
+
+      # Each form draws the next one ten times.
+      forms = Enum.map_join(20..22, &form.(&1, &1 + 1)) <> form.(23, 99)
+
+      page =
+        "/F Do"
+        |> pdf_page()
+        |> String.replace("/Font <<", "/XObject << /F 20 0 R >> /Font <<")
+        |> String.replace("trailer", forms <> "trailer")
+
+      assert {:error, %{reason: :no_text}} = Undoc.convert(page)
+      assert {:error, %{reason: :too_large}} = Undoc.convert(page, max_size: 10_000)
+    end
+
     test "entities are not expanded" do
       body = "<w:p><w:r><w:t>&e;</w:t></w:r></w:p>"
 
