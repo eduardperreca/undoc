@@ -6,6 +6,7 @@ defmodule Undoc.Pdf.Table do
   # `extract/2` gives the runs that belong to no table, and one block per table
   # with its Markdown and the area it covers.
 
+  alias Undoc.Pdf.Bidi
   alias Undoc.Table
 
   # Points that count as touching.
@@ -104,12 +105,13 @@ defmodule Undoc.Pdf.Table do
 
   defp ruled_table(runs, grid) do
     groups =
-      Enum.group_by(runs, fn run ->
+      runs
+      |> Enum.group_by(fn run ->
         {x, y} = center(run)
-        column = Enum.count(grid.xs, &(&1 <= x)) - 1
-        row = Enum.count(grid.ys, &(&1 >= y)) - 1
-        merged(row, column, grid)
+        {Enum.count(grid.ys, &(&1 >= y)) - 1, Enum.count(grid.xs, &(&1 <= x)) - 1}
       end)
+      |> Enum.group_by(fn {{row, column}, _} -> merged(row, column, grid) end, &elem(&1, 1))
+      |> Map.new(fn {position, runs} -> {position, Enum.concat(runs)} end)
 
     if not Enum.any?(groups, fn {_, runs} -> columns_inside?(runs) end),
       do: ruled_block(groups, grid)
@@ -139,7 +141,7 @@ defmodule Undoc.Pdf.Table do
     if length(rows) >= 2 and length(columns) >= 2 and filled?(rows) do
       {:ok,
        %{
-         text: Table.render(rows),
+         text: render(rows),
          at: first_at(for {_, runs} <- groups, run <- runs, do: run),
          angle: @upright,
          left: hd(grid.xs),
@@ -175,6 +177,12 @@ defmodule Undoc.Pdf.Table do
   defp filled?(rows) do
     cells = List.flatten(rows)
     Enum.count(cells, &(&1 != "")) * 2 > length(cells)
+  end
+
+  # The first column of a Hebrew or Arabic table is the one on the right.
+  defp render(rows) do
+    rtl? = rows |> List.flatten() |> Enum.join(" ") |> Bidi.mostly_rtl?()
+    Table.render(if rtl?, do: Enum.map(rows, &Enum.reverse/1), else: rows)
   end
 
   defp first_at(runs), do: runs |> Enum.map(& &1.at) |> Enum.min()
@@ -244,14 +252,19 @@ defmodule Undoc.Pdf.Table do
     |> Enum.map(fn line -> Enum.sort_by(line, & &1.x) end)
   end
 
-  defp line_text([first | rest]) do
+  defp line_text(runs) do
+    text = if Enum.any?(runs, &Bidi.rtl?(&1.text)), do: Bidi.text(runs), else: ltr_text(runs)
+    text |> String.replace(~r/\s+/u, " ") |> String.trim()
+  end
+
+  defp ltr_text([first | rest]) do
     {text, _} =
       Enum.reduce(rest, {[first.text], first}, fn run, {text, last} ->
         space = if run.x - (last.x + last.width) > run.size * 0.15, do: " ", else: ""
         {[text, space, run.text], run}
       end)
 
-    text |> IO.iodata_to_binary() |> String.replace(~r/\s+/u, " ") |> String.trim()
+    IO.iodata_to_binary(text)
   end
 
   # Splits a line where the gap is wider than any space between words.
@@ -358,7 +371,7 @@ defmodule Undoc.Pdf.Table do
 
   defp aligned_block(rows, cells) do
     %{
-      text: Table.render(rows),
+      text: render(rows),
       at: cells |> Enum.flat_map(& &1.runs) |> first_at(),
       angle: @upright,
       left: cells |> Enum.map(& &1.left) |> Enum.min(),

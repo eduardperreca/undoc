@@ -64,29 +64,32 @@ defmodule Undoc.Pdf.Font do
     "fl" => "fl",
     "ffi" => "ffi",
     "ffl" => "ffl",
-    "alpha" => "α",
-    "beta" => "β",
-    "gamma" => "γ",
-    "delta" => "δ",
-    "epsilon" => "ε",
-    "theta" => "θ",
-    "lambda" => "λ",
-    "pi" => "π",
-    "sigma" => "σ",
-    "tau" => "τ",
-    "phi" => "φ",
-    "omega" => "ω",
-    "Delta" => "Δ",
-    "Sigma" => "Σ",
-    "Omega" => "Ω",
     "infinity" => "∞",
-    "lessequal" => "≤",
-    "greaterequal" => "≥",
-    "notequal" => "≠",
-    "arrowright" => "→"
+    "notequal" => "≠"
   }
+  @greek Enum.zip(
+           ~w(alpha beta gamma delta epsilon epsilon1 zeta eta theta theta1 iota kappa lambda mu nu
+              xi pi rho sigma sigma1 tau upsilon phi phi1 chi psi omega Gamma Delta Theta Lambda Xi
+              Pi Sigma Upsilon Phi Psi Omega),
+           ~w(α β γ δ ϵ ε ζ η θ ϑ ι κ λ μ ν ξ π ρ σ ς τ υ ϕ φ χ ψ ω Γ Δ Θ Λ Ξ Π Σ Υ Φ Ψ Ω)
+         )
+  @math Enum.zip(
+          ~w(lessequal greaterequal arrowright arrowleft arrowboth arrowup arrowdown arrowdblright
+             arrowdblleft arrowdblboth mapsto element existential universal union intersection
+             logicaland logicalor similar similarequal equivalence approxequal propersubset
+             reflexsubset propersuperset reflexsuperset emptyset partialdiff gradient nabla
+             integral summation product radical proportional asteriskmath openbullet minusplus
+             circleplus circlemultiply angbracketleft angbracketright lscript perpendicular
+             negationslash prime aleph braceleft braceright bar bardbl
+             summationtext summationdisplay producttext productdisplay integraltext
+             integraldisplay),
+          ~w(≤ ≥ → ← ↔ ↑ ↓ ⇒ ⇐ ⇔ ↦ ∈ ∃ ∀ ∪ ∩ ∧ ∨ ∼ ≃ ≡ ≈ ⊂ ⊆ ⊃ ⊇ ∅ ∂ ∇ ∇ ∫ ∑ ∏ √ ∝ ∗ ◦ ∓ ⊕ ⊗ ⟨ ⟩ ℓ ⊥
+             ̸ ′ ℵ { } | ‖ ∑ ∑ ∏ ∏ ∫ ∫)
+        )
   @glyphs Enum.zip(@ascii, Enum.map(32..126, &<<&1::utf8>>))
           |> Enum.concat(Enum.zip(@latin1, Enum.map(160..255, &<<&1::utf8>>)))
+          |> Enum.concat(@greek)
+          |> Enum.concat(@math)
           |> Map.new()
           |> Map.merge(@more)
 
@@ -184,7 +187,8 @@ defmodule Undoc.Pdf.Font do
         }
 
       subtype ->
-        chars = Map.merge(encoding(get.(dict["Encoding"]), get), cmap)
+        base = if cmap == %{}, do: built_in(dict, get, decode), else: @standard
+        chars = Map.merge(encoding(get.(dict["Encoding"]), base, get), cmap)
         {widths, default} = widths(dict, get)
         # A Type 3 font has its own scale, usually far from a thousandth.
         scale = if subtype == {:name, "Type3"}, do: type3_scale(dict, get), else: 1
@@ -221,25 +225,41 @@ defmodule Undoc.Pdf.Font do
     end
   end
 
-  defp encoding({:name, "WinAnsiEncoding"}, _get), do: @winansi
-  defp encoding({:name, "MacRomanEncoding"}, _get), do: @macroman
+  # A Type 1 font says itself which glyph each code draws, at the start of its
+  # file, before the encrypted part. LaTeX relies on this for its symbols.
+  defp built_in(dict, get, decode) do
+    with %{} = descriptor <- get.(dict["FontDescriptor"]),
+         {:stream, _, _} = file <- get.(descriptor["FontFile"]),
+         [header, _] <- file |> decode.() |> :binary.split("eexec"),
+         [_ | _] = pairs <- Regex.scan(~r/dup\s+(\d{1,3})\s*\/(\S+)\s+put/, header) do
+      Map.new(pairs, fn [_, code, name] ->
+        code = String.to_integer(code)
+        {code, glyph(name, code)}
+      end)
+    else
+      _ -> @standard
+    end
+  end
 
-  defp encoding(%{} = dict, get) do
+  defp encoding({:name, "WinAnsiEncoding"}, _base, _get), do: @winansi
+  defp encoding({:name, "MacRomanEncoding"}, _base, _get), do: @macroman
+
+  defp encoding(%{} = dict, base, get) do
     differences = dict["Differences"] |> get.() |> List.wrap()
 
     {chars, _} =
-      Enum.reduce(differences, {encoding(get.(dict["BaseEncoding"]), get), 0}, fn
+      Enum.reduce(differences, {encoding(get.(dict["BaseEncoding"]), base, get), 0}, fn
         code, {chars, _} when is_integer(code) -> {chars, code}
-        {:name, name}, {chars, code} -> {Map.put(chars, code, glyph(name)), code + 1}
+        {:name, name}, {chars, code} -> {Map.put(chars, code, glyph(name, code)), code + 1}
         _, acc -> acc
       end)
 
     chars
   end
 
-  defp encoding(_, _get), do: @standard
+  defp encoding(_, base, _get), do: base
 
-  defp glyph(name) do
+  defp glyph(name, code) do
     # "a.sc" is a variant of "a".
     base = name |> String.split(".") |> hd()
 
@@ -249,7 +269,8 @@ defmodule Undoc.Pdf.Font do
       text
     else
       text when is_binary(text) -> text
-      _ -> ""
+      # "a65" for code 65: a made-up name, but the code is the letter.
+      _ -> if name =~ ~r/\A[A-Za-z]#{code}\z/ and code in 33..126, do: <<code>>, else: ""
     end
   end
 

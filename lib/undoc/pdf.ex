@@ -4,7 +4,7 @@ defmodule Undoc.Pdf do
   # where every string lands, and the positions tell spaces, line breaks and
   # paragraphs apart, since a PDF stores none of those.
 
-  alias Undoc.Pdf.{Font, Parser, Table}
+  alias Undoc.Pdf.{Bidi, Font, Parser, Table}
 
   @identity {1, 0, 0, 1, 0, 0}
   @max_form_depth 8
@@ -16,15 +16,9 @@ defmodule Undoc.Pdf do
   # One text per page. Blank pages stay, so that the numbers are right.
   def pages(binary, opts) do
     budget = Parser.budget(opts[:max_size])
-    objects = Parser.objects(binary, budget)
-    get = fn value -> resolve(value, objects, 0) end
+    {objects, trailers} = Parser.objects(binary, budget)
+    get = &Parser.resolve(&1, objects)
     decode = &Parser.decode(&1, budget)
-
-    streams =
-      for {:stream, %{"Type" => {:name, "XRef"}} = dict, _} <- Map.values(objects), do: dict
-
-    trailers = Parser.trailers(binary) ++ streams
-    if Enum.any?(trailers, & &1["Encrypt"]), do: raise(Undoc.Error, reason: :encrypted)
 
     pages = objects |> root(trailers, get) |> page_dicts(get)
     if pages == [], do: raise(Undoc.Error, reason: {:malformed, :no_pages})
@@ -47,12 +41,6 @@ defmodule Undoc.Pdf do
     texts
   end
 
-  defp resolve({:ref, number}, objects, depth) when depth < 32,
-    do: resolve(objects[number], objects, depth + 1)
-
-  defp resolve({:ref, _}, _objects, _depth), do: nil
-  defp resolve(value, _objects, _depth), do: value
-
   defp root(objects, trailers, get) do
     from_trailer =
       for trailer <- Enum.reverse(trailers),
@@ -73,7 +61,11 @@ defmodule Undoc.Pdf do
       case get.(node["Kids"]) do
         kids when is_list(kids) ->
           seen = [ref | seen]
-          Enum.flat_map(kids, &page_tree(&1, Map.take(node, ["Resources"]), get, seen))
+
+          Enum.flat_map(
+            kids,
+            &page_tree(&1, Map.take(node, ["Resources", "MediaBox", "CropBox"]), get, seen)
+          )
 
         _ ->
           [node]
@@ -92,6 +84,7 @@ defmodule Undoc.Pdf do
       |> Enum.filter(&match?({:stream, _, _}, &1))
       |> Enum.map_join("\n", context.decode)
 
+    context = Map.put(context, :box, box(page, context.get))
     run(content, new_state(page["Resources"], @identity, fonts, 0), context)
   end
 
@@ -149,12 +142,17 @@ defmodule Undoc.Pdf do
   defp op("Tw", [n], s, _), do: %{s | word_space: n}
   defp op("Tz", [n], s, _), do: %{s | scale: n / 100}
   defp op("Ts", [n], s, _), do: %{s | rise: n}
-  defp op("Tj", [string], s, _), do: show(s, [string])
-  defp op("TJ", [parts], s, _) when is_list(parts), do: show(s, parts)
-  defp op("'", [string], s, _), do: s |> next_line(0, -s.leading) |> show([string])
+  defp op("Tj", [string], s, context), do: show(s, [string], context.box)
+  defp op("TJ", [parts], s, context) when is_list(parts), do: show(s, parts, context.box)
 
-  defp op("\"", [word, char, string], s, _),
-    do: %{s | word_space: word, char_space: char} |> next_line(0, -s.leading) |> show([string])
+  defp op("'", [string], s, context),
+    do: s |> next_line(0, -s.leading) |> show([string], context.box)
+
+  defp op("\"", [word, char, string], s, context),
+    do:
+      %{s | word_space: word, char_space: char}
+      |> next_line(0, -s.leading)
+      |> show([string], context.box)
 
   defp op("Tf", [{:name, name}, size], s, context) do
     ref = resource(s, "Font", name, context)
@@ -254,47 +252,83 @@ defmodule Undoc.Pdf do
      e1 * a2 + f1 * c2 + e2, e1 * b2 + f1 * d2 + f2}
   end
 
-  defp show(%{font: nil} = state, _parts), do: state
+  defp show(%{font: nil} = state, _parts, _box), do: state
 
-  defp show(state, parts) do
-    Enum.reduce(parts, state, fn
-      {:string, bytes}, state ->
-        state.font |> Font.glyphs(bytes) |> Enum.reduce(state, &glyph/2)
-
-      kern, state when is_number(kern) ->
-        advance(state, -kern / 1000 * state.size * state.scale)
-
-      _, state ->
-        state
-    end)
-  end
-
-  defp glyph({text, width, space?}, state) do
-    word_space = if space?, do: state.word_space, else: 0
-    ink = width / 1000 * state.size * state.scale
+  defp show(state, parts, box) do
     {a, b, c, d, x, y} = multiply({1, 0, 0, 1, 0, state.rise}, multiply(state.tm, state.ctm))
 
     # Distances are measured along the direction the text runs in, so rotated
     # text comes out like any other.
     unit = max(:math.sqrt(a * a + b * b), 1.0e-9)
     {ux, uy} = {a / unit, b / unit}
-    height = abs(state.size) * :math.sqrt(c * c + d * d)
 
-    run = %{
-      text: text,
+    pen = %{
+      at: {x, y},
+      step: {a, b},
+      box: box,
+      unit: unit,
       x: x * ux + y * uy,
       y: y * ux - x * uy,
-      width: ink * unit,
-      size: max(height, 0.1),
-      bold?: state.font.bold?,
+      size: max(abs(state.size) * :math.sqrt(c * c + d * d), 0.1),
       angle: {round(ux * 10), round(uy * 10)}
     }
 
-    state = if text == "", do: state, else: %{state | runs: [run | state.runs]}
-    advance(state, ink + (state.char_space + word_space) * state.scale)
+    {offset, runs} =
+      Enum.reduce(parts, {0, state.runs}, fn
+        {:string, bytes}, acc ->
+          state.font |> Font.glyphs(bytes) |> Enum.reduce(acc, &glyph(&1, &2, state, pen))
+
+        kern, {offset, runs} when is_number(kern) ->
+          {offset - kern / 1000 * state.size * state.scale, runs}
+
+        _, acc ->
+          acc
+      end)
+
+    %{state | runs: runs, tm: multiply({1, 0, 0, 1, offset, 0}, state.tm)}
   end
 
-  defp advance(state, x), do: %{state | tm: multiply({1, 0, 0, 1, x, 0}, state.tm)}
+  defp glyph({text, width, space?}, {offset, runs}, state, pen) do
+    word_space = if space?, do: state.word_space, else: 0
+    ink = width / 1000 * state.size * state.scale
+
+    runs =
+      if text == "" or not visible?(pen, offset) do
+        runs
+      else
+        run = %{
+          text: text,
+          x: pen.x + offset * pen.unit,
+          y: pen.y,
+          width: ink * pen.unit,
+          size: pen.size,
+          bold?: state.font.bold?,
+          angle: pen.angle
+        }
+
+        [run | runs]
+      end
+
+    {offset + ink + (state.char_space + word_space) * state.scale, runs}
+  end
+
+  # Printers leave notes outside the area of the page that is shown.
+  defp visible?(%{box: nil}, _offset), do: true
+
+  defp visible?(%{at: {x, y}, step: {a, b}, box: {left, bottom, right, top}}, offset) do
+    {x, y} = {x + offset * a, y + offset * b}
+    x >= left - 1 and x <= right + 1 and y >= bottom - 1 and y <= top + 1
+  end
+
+  defp box(page, get) do
+    with [_, _, _, _] = corners <- get.(page["CropBox"]) || get.(page["MediaBox"]),
+         [x1, y1, x2, y2] = corners <- Enum.map(corners, get),
+         true <- Enum.all?(corners, &is_number/1) and x1 != x2 and y1 != y2 do
+      {min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)}
+    else
+      _ -> nil
+    end
+  end
 
   defp layout(runs, edges) do
     {runs, tables} =
@@ -304,6 +338,7 @@ defmodule Undoc.Pdf do
 
     runs
     |> Enum.sort_by(& &1.at)
+    |> rtl_lines()
     |> blocks()
     |> Enum.concat(tables)
     |> Enum.sort_by(& &1.at)
@@ -384,6 +419,41 @@ defmodule Undoc.Pdf do
     |> String.replace(~r/ ?\n ?/, "\n")
     |> String.replace(~r/\n{3,}/, "\n\n")
     |> String.trim()
+  end
+
+  # Makes one run of each line that has Hebrew or Arabic in it.
+  defp rtl_lines(runs) do
+    if Enum.any?(runs, &Bidi.rtl?(&1.text)) do
+      runs
+      |> Enum.chunk_while([], &same_line/2, &{:cont, Enum.reverse(&1), []})
+      |> Enum.flat_map(fn line ->
+        if Enum.any?(line, &Bidi.rtl?(&1.text)), do: [join(line)], else: line
+      end)
+    else
+      runs
+    end
+  end
+
+  defp same_line(run, []), do: {:cont, [run]}
+
+  defp same_line(run, [last | _] = line) do
+    if run.angle == last.angle and abs(run.y - last.y) < max(run.size, last.size) * 0.5,
+      do: {:cont, [run | line]},
+      else: {:cont, Enum.reverse(line), [run]}
+  end
+
+  defp join([first | _] = line) do
+    left = line |> Enum.map(& &1.x) |> Enum.min()
+    right = line |> Enum.map(&(&1.x + &1.width)) |> Enum.max()
+
+    %{
+      first
+      | text: Bidi.text(line),
+        x: left,
+        width: right - left,
+        size: line |> Enum.frequencies_by(& &1.size) |> most_common(),
+        bold?: Enum.all?(line, & &1.bold?)
+    }
   end
 
   # Groups runs that follow each other closely, with the area they cover.

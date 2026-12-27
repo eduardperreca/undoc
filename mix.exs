@@ -29,7 +29,7 @@ defmodule Undoc.MixProject do
     ]
   end
 
-  def application, do: [extra_applications: [:xmerl]]
+  def application, do: [extra_applications: [:crypto, :xmerl]]
 
   defp deps do
     [

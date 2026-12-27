@@ -4,6 +4,7 @@ defmodule Undoc.Pdf.Parser do
   # keys, `{:name, "X"}`, `{:string, bytes}`, `{:ref, number}`, `{:op, "Tj"}`,
   # and `{:stream, dict, bytes}` for objects that carry a stream.
 
+  alias Undoc.Pdf.Crypt
   alias Undoc.Zip
 
   @space [0, 9, 10, 12, 13, 32]
@@ -11,26 +12,57 @@ defmodule Undoc.Pdf.Parser do
 
   # Reads every object by scanning the file, without the cross-reference
   # table: this also opens files whose table is broken. Where an object is
-  # defined twice the last one wins, which is how PDF updates work.
+  # defined twice the last one wins, which is how PDF updates work. Gives the
+  # objects and the trailers.
   def objects(binary, budget) do
-    {objects, _end} =
-      ~r/(?<![0-9])(\d{1,10})[\s\0]+\d{1,5}[\s\0]+obj/
+    {found, _end} =
+      ~r/(?<![0-9])(\d{1,10})[\s\0]+(\d{1,5})[\s\0]+obj/
       |> Regex.scan(binary, return: :index)
-      |> Enum.reduce({%{}, 0}, fn [{at, length}, {n_at, n_length}], {objects, skip_to} ->
+      |> Enum.reduce({[], 0}, fn [{at, length}, number, generation], {found, skip_to} ->
         # What looks like an object inside a stream is only data.
         if at < skip_to do
-          {objects, skip_to}
+          {found, skip_to}
         else
-          number = binary |> binary_part(n_at, n_length) |> String.to_integer()
           {object, stop} = object(binary, at + length)
-          {objects |> Map.put(number, object) |> unpack(object, budget), stop}
+          {[{integer(binary, number), integer(binary, generation), object} | found], stop}
         end
       end)
 
-    objects
+    found = Enum.reverse(found)
+
+    trailers =
+      trailers(binary) ++
+        for {_, _, {:stream, %{"Type" => {:name, "XRef"}} = dict, _}} <- found, do: dict
+
+    plain = Map.new(found, fn {number, _, object} -> {number, object} end)
+    key = Crypt.key(trailers, &resolve(&1, plain))
+
+    objects =
+      Enum.reduce(found, %{}, fn {number, generation, object}, objects ->
+        object = decrypt(object, key, number, generation)
+        objects |> Map.put(number, object) |> unpack(object, budget)
+      end)
+
+    {objects, trailers}
   end
 
-  def trailers(binary) do
+  defp integer(binary, {at, length}), do: binary |> binary_part(at, length) |> String.to_integer()
+
+  # Later, when the stream is read: most are images, which nobody reads.
+  defp decrypt({:stream, dict, data}, key, number, generation) when key != nil,
+    do: {:stream, dict, fn -> Crypt.decrypt(data, key, number, generation) end}
+
+  defp decrypt(object, _key, _number, _generation), do: object
+
+  def resolve(value, objects, depth \\ 0)
+
+  def resolve({:ref, number}, objects, depth) when depth < 32,
+    do: resolve(objects[number], objects, depth + 1)
+
+  def resolve({:ref, _}, _objects, _depth), do: nil
+  def resolve(value, _objects, _depth), do: value
+
+  defp trailers(binary) do
     for {at, length} <- :binary.matches(binary, "trailer"),
         {%{} = dict, _} <- [value(from(binary, at + length))],
         do: dict
@@ -103,6 +135,7 @@ defmodule Undoc.Pdf.Parser do
 
   # The bytes of a stream after its filters, or "" for filters that hold images.
   def decode({:stream, dict, data}, budget) do
+    data = if is_function(data), do: data.(), else: data
     left = :counters.get(budget, 1)
     data = dict["Filter"] |> List.wrap() |> Enum.reduce(data, &filter(&1, &2, left))
     if byte_size(data) > left, do: raise(Undoc.Error, reason: :too_large)
@@ -173,6 +206,8 @@ defmodule Undoc.Pdf.Parser do
       ">>" <> rest -> {:end_dict, rest}
       "]" <> rest -> {:end_list, rest}
       <<c, rest::binary>> when c in @delimiters -> {{:op, <<c>>}, rest}
+      <<c, _::binary>> = rest when c in ?0..?9 -> integer(rest, 0, 1, rest)
+      <<?-, c, _::binary>> = rest when c in ?0..?9 -> integer(from(rest, 1), 0, -1, rest)
       rest -> rest |> word() |> atom()
     end
   end
@@ -199,6 +234,28 @@ defmodule Undoc.Pdf.Parser do
     end
   end
 
+  # Most of a page is numbers, so the usual ones have a short way. `whole` is
+  # where the number began, to start over the long way.
+  defp integer(<<c, rest::binary>>, n, sign, whole) when c in ?0..?9,
+    do: integer(rest, n * 10 + c - ?0, sign, whole)
+
+  defp integer("." <> rest, n, sign, whole), do: fraction(rest, n, 1, sign, whole)
+
+  defp integer(rest, n, sign, whole) do
+    cond do
+      not ended?(rest) -> whole |> word() |> atom()
+      sign == 1 -> reference(n, rest)
+      true -> {-n, rest}
+    end
+  end
+
+  defp fraction(<<c, rest::binary>>, n, scale, sign, whole)
+       when c in ?0..?9 and scale < 1_000_000_000_000,
+       do: fraction(rest, n * 10 + c - ?0, scale * 10, sign, whole)
+
+  defp fraction(rest, n, scale, sign, whole),
+    do: if(ended?(rest), do: {sign * n / scale, rest}, else: whole |> word() |> atom())
+
   defp atom({"true", rest}), do: {true, rest}
   defp atom({"false", rest}), do: {false, rest}
   defp atom({"null", rest}), do: {nil, rest}
@@ -214,11 +271,22 @@ defmodule Undoc.Pdf.Parser do
   defp atom({word, rest}), do: {{:op, word}, rest}
 
   defp reference(n, rest) do
-    case Regex.run(~r/\A[\s\0]+\d{1,5}[\s\0]+R(?![^\s\0()<>\[\]{}\/%])/, rest) do
-      [match] -> {{:ref, n}, from(rest, byte_size(match))}
-      nil -> {n, rest}
+    with <<c, _::binary>> when c in @space <- rest,
+         <<c, _::binary>> = generation when c in ?0..?9 <- skip(rest),
+         <<c, _::binary>> = after_digits when c in @space <- digits(generation),
+         "R" <> after_ref <- skip(after_digits),
+         true <- ended?(after_ref) do
+      {{:ref, n}, after_ref}
+    else
+      _ -> {n, rest}
     end
   end
+
+  defp digits(<<c, rest::binary>>) when c in ?0..?9, do: digits(rest)
+  defp digits(rest), do: rest
+
+  defp ended?(<<c, _::binary>>), do: c in @space or c in @delimiters
+  defp ended?(""), do: true
 
   # PDF allows "5.", ".5" and "+5", which Elixir's parsers don't.
   defp number(word) do
@@ -241,20 +309,21 @@ defmodule Undoc.Pdf.Parser do
     end
   end
 
-  defp word(binary), do: word(binary, 0)
-
-  defp word(binary, size) do
-    case binary do
-      <<_::binary-size(^size), c, _::binary>> when c not in @space and c not in @delimiters ->
-        word(binary, size + 1)
-
-      <<word::binary-size(^size), rest::binary>> ->
-        {word, rest}
-    end
+  defp word(binary) do
+    size = word_size(binary, 0)
+    {binary_part(binary, 0, size), from(binary, size)}
   end
 
+  defp word_size(<<c, rest::binary>>, size) when c not in @space and c not in @delimiters,
+    do: word_size(rest, size + 1)
+
+  defp word_size(_rest, size), do: size
+
   defp unescape(name) do
-    Regex.replace(~r/#([0-9a-fA-F]{2})/, name, fn _, hex -> <<String.to_integer(hex, 16)>> end)
+    if String.contains?(name, "#"),
+      do:
+        Regex.replace(~r/#([0-9a-fA-F]{2})/, name, fn _, hex -> <<String.to_integer(hex, 16)>> end),
+      else: name
   end
 
   defp hex(<<c, rest::binary>>, acc) when c in ?0..?9, do: hex(rest, [c - ?0 | acc])
