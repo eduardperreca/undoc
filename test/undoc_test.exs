@@ -1,6 +1,8 @@
 defmodule UndocTest do
   use ExUnit.Case, async: true
 
+  alias Undoc.Pdf.Bidi
+
   defp fixture(name), do: Undoc.convert_file!(Path.join("test/fixtures", name))
 
   defp zip(files) do
@@ -282,6 +284,35 @@ defmodule UndocTest do
                "# Title\n\n## 2.1 Set up\n\nBody text that is long enough.\n\nTotal due\n\n2.1 Set up 14\n\nMore body text."
     end
 
+    test "encrypted files open when they need no password" do
+      for name <- ~w(rc4_40 rc4_128 aes_128 aes_256_r5 aes_256) do
+        assert fixture("encrypted_#{name}.pdf") == "Encrypted, but no password needed."
+      end
+
+      path = "test/fixtures/encrypted_password.pdf"
+      assert {:error, %{reason: :encrypted}} = Undoc.convert_file(path)
+    end
+
+    test "text outside the visible page is left out" do
+      page = pdf_page(text(50, 700, "On the page") <> text(50, 900, "Printer's note"))
+      cropped = String.replace(page, "/Type /Page ", "/Type /Page /MediaBox [0 0 600 800] ")
+      assert Undoc.convert!(cropped) == "On the page"
+    end
+
+    test "a font file says what its codes draw" do
+      header = "%!PS-AdobeFont\ndup 11 /alpha put\ndup 33 /arrowright put\ncurrentfile eexec"
+
+      page =
+        "BT /F1 12 Tf 50 700 Td (\\013!) Tj ET"
+        |> pdf_page("<< /Type /Font /Subtype /Type1 /FontDescriptor << /FontFile 9 0 R >> >>")
+        |> String.replace(
+          "trailer",
+          "9 0 obj << /Length #{byte_size(header)} >> stream\n#{header}\nendstream endobj\ntrailer"
+        )
+
+      assert Undoc.convert!(page) == "α→"
+    end
+
     test "encrypted files and files without text are errors" do
       assert {:error, %{reason: :encrypted}} = Undoc.convert(pdf([], "/Encrypt 9 0 R"))
       assert {:error, %{reason: :no_text}} = Undoc.convert(pdf_page("0 0 m 9 9 l S"))
@@ -290,6 +321,37 @@ defmodule UndocTest do
     test "a page tree that loops ends" do
       loop = pdf([{1, "<< /Type /Catalog /Pages 2 0 R >>"}, {2, "<< /Kids [2 0 R] >>"}])
       assert {:error, %{reason: {:malformed, :no_pages}}} = Undoc.convert(loop)
+    end
+  end
+
+  describe "right-to-left lines" do
+    # One run per letter, from the left of the page, as most files draw them.
+    defp visual(text) do
+      for {letter, i} <- text |> String.graphemes() |> Enum.with_index(),
+          letter != " ",
+          do: %{text: letter, x: i * 10, width: 10, size: 10}
+    end
+
+    test "letters are put in reading order" do
+      assert Bidi.text(visual("םלוע םולש")) == "שלום עולם"
+    end
+
+    test "numbers and Latin words inside keep theirs" do
+      assert Bidi.text(visual("Phoenix 3.5 השדח הסרג 2020 תנש")) ==
+               "שנת 2020 גרסה חדשה Phoenix 3.5"
+
+      assert Bidi.text(visual("The word םולש is a greeting")) ==
+               "The word שלום is a greeting"
+
+      assert Bidi.text(visual("The words הסרג 2020 תנש in a title")) ==
+               "The words שנת 2020 גרסה in a title"
+    end
+
+    test "Arabic shapes become letters, and marks follow theirs" do
+      assert Bidi.text(visual("ﻡﻼﺳ")) == "سلام"
+
+      mark = %{text: "\u05B8", x: 12, width: 0, size: 10}
+      assert Bidi.text([mark | visual("בא")]) == "א\u05B8ב"
     end
   end
 
