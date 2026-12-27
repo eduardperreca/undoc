@@ -85,7 +85,9 @@ defmodule UndocTest do
     end
 
     test "pdf with standard fonts" do
-      assert fixture("movie-theater-booking-2024.pdf") =~ "Order / Rev: 2024-12-5678"
+      markdown = fixture("movie-theater-booking-2024.pdf")
+      assert markdown =~ "| Order / Rev: | 2024-12-5678 | Cinema: | Downtown Multiplex |"
+      assert markdown =~ "| 12/20/24 | 12/31/24 | 48 | $12,500.00 | $11,250.00 |"
     end
   end
 
@@ -203,6 +205,46 @@ defmodule UndocTest do
 
       assert Undoc.convert!(pdf_page(content)) ==
                "Title\n\nleft one\n\nleft two\n\nright one\n\nright two"
+    end
+
+    defp text(x, y, text), do: "BT /F1 10 Tf #{x} #{y} Td (#{text}) Tj ET\n"
+
+    test "tables with lines, merged cells and wrapped text" do
+      lines =
+        "50 700 300 60 re S 50 740 m 350 740 l S 50 720 m 350 720 l S 200 700 m 200 740 l S\n"
+
+      content =
+        lines <>
+          text(60, 745, "Merged header") <>
+          text(60, 731, "wrapped") <>
+          text(60, 722, "text") <>
+          text(210, 725, "b") <>
+          text(60, 705, "c") <> text(210, 705, "d") <> text(50, 650, "After")
+
+      assert Undoc.convert!(pdf_page(content)) ==
+               "| Merged header | |\n| --- | --- |\n| wrapped text | b |\n| c | d |\n\nAfter"
+    end
+
+    test "tables without lines come from columns that line up" do
+      rows = [{"Item", "Qty", "Price"}, {"Pen", "", "1.50"}, {"Paper", "10", "4.00"}]
+
+      content =
+        for {{a, b, c}, i} <- Enum.with_index(rows), into: text(50, 740, "Invoice") do
+          y = 700 - i * 15
+          text(50, y, a) <> text(150, y, b) <> text(250, y, c)
+        end
+
+      assert Undoc.convert!(pdf_page(content)) ==
+               "Invoice\n\n| Item | Qty | Price |\n| --- | --- | --- |\n| Pen | | 1.50 |\n| Paper | 10 | 4.00 |"
+    end
+
+    test "prose in three columns is not a table" do
+      content =
+        for i <- 0..4, x <- [50, 230, 410], into: "" do
+          text(x, 700 - i * 12, "some words of running prose")
+        end
+
+      refute Undoc.convert!(pdf_page(content)) =~ "|"
     end
 
     test "encrypted files and files without text are errors" do
