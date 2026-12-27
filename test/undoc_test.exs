@@ -428,7 +428,7 @@ defmodule UndocTest do
     defp visual(text) do
       for {letter, i} <- text |> String.graphemes() |> Enum.with_index(),
           letter != " ",
-          do: %{text: letter, x: i * 10, width: 10, size: 10}
+          do: %{text: letter, x: i * 10, y: 0, width: 10, size: 10}
     end
 
     test "letters are put in reading order" do
@@ -451,6 +451,37 @@ defmodule UndocTest do
 
       mark = %{text: "\u05B8", x: 12, width: 0, size: 10}
       assert Bidi.text([mark | visual("בא")]) == "א\u05B8ב"
+    end
+
+    test "brackets open and close, however the file gives them" do
+      assert Bidi.text(visual("בוט (םולש) רקוב")) == "בוקר (שלום) טוב"
+      assert Bidi.text(visual("בוט )םולש( רקוב")) == "בוקר (שלום) טוב"
+
+      # One that closes in the next line goes by the lines before it.
+      next = for run <- visual("םולש( רקוב"), do: %{run | y: 20}
+      {_, votes} = Bidi.brackets(visual("בוט )םולש( רקוב"), %{})
+      {runs, _} = Bidi.brackets(visual("[)A/70( םולש]") ++ next, votes)
+      %{0 => one, 20 => two} = Enum.group_by(runs, & &1.y)
+      assert Bidi.text(one) == "[שלום (A/70)]"
+      assert Bidi.text(two) == "בוקר (שלום"
+
+      # Notes drawn the other way.
+      assert Bidi.text(visual("(ג) בוט )1(םולש")) == "שלום(1) טוב (ג)"
+    end
+
+    test "Persian: joiners inside words, digits and letters" do
+      # "می‌خوانم", with a space drawn over the letter before the joiner.
+      runs = [%{text: " ", x: 60, y: 0, width: 3, size: 10} | visual("مناوخ یم")]
+      runs = for run <- runs, do: if(run.x >= 60, do: %{run | x: run.x - 10}, else: run)
+      line = runs |> Bidi.non_joiners() |> Bidi.text()
+      assert Bidi.persian([line, "گچ پژوهش"]) == ["می\u200Cخوانم", "گچ پژوهش"]
+      assert Bidi.persian([line, "في إلى على"]) == ["میخوانم", "في إلى على"]
+
+      assert Bidi.text(visual("تسا ١٢،۵٠٠ تمیق")) == "قیمت ١٢،۵٠٠ است"
+      assert Bidi.persian(["قیمت گچ ١٢،۵٠٠ است", "ھر ٣"]) == ["قیمت گچ ۱۲٬۵۰۰ است", "هر ۳"]
+      # Arabic and Urdu keep theirs.
+      assert Bidi.persian(["في ١٢ إلى"]) == ["في ١٢ إلى"]
+      assert Bidi.persian(["یہ ھے ٣ کتابیں"]) == ["یہ ھے ٣ کتابیں"]
     end
   end
 
