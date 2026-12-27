@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Tables in PDFs are found also when a title spans several columns above them.
+  The title is added to the name of each column.
+- Words that a hyphen splits at the end of a line are joined.
+- Greek letters and symbols come out right with compact (CFF) fonts too.
 - The parts of a formula or a diagram are taken for a table less often.
 
 ## 0.3.0
