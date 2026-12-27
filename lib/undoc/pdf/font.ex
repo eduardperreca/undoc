@@ -1,0 +1,343 @@
+defmodule Undoc.Pdf.Font do
+  @moduledoc false
+  # Turns the bytes of a string into `{text, width, space?}` glyphs, with the
+  # width in thousandths of the font size.
+
+  alias Undoc.Pdf.Parser
+
+  # Glyph names of the printable ASCII and Latin-1 characters, in code order.
+  @ascii ~w(space exclam quotedbl numbersign dollar percent ampersand quotesingle parenleft
+            parenright asterisk plus comma hyphen period slash zero one two three four five six
+            seven eight nine colon semicolon less equal greater question at) ++
+           Enum.map(?A..?Z, &<<&1>>) ++
+           ~w(bracketleft backslash bracketright asciicircum underscore grave) ++
+           Enum.map(?a..?z, &<<&1>>) ++ ~w(braceleft bar braceright asciitilde)
+  @latin1 ~w(nbspace exclamdown cent sterling currency yen brokenbar section dieresis copyright
+             ordfeminine guillemotleft logicalnot sfthyphen registered macron degree plusminus
+             twosuperior threesuperior acute mu paragraph periodcentered cedilla onesuperior
+             ordmasculine guillemotright onequarter onehalf threequarters questiondown Agrave
+             Aacute Acircumflex Atilde Adieresis Aring AE Ccedilla Egrave Eacute Ecircumflex
+             Edieresis Igrave Iacute Icircumflex Idieresis Eth Ntilde Ograve Oacute Ocircumflex
+             Otilde Odieresis multiply Oslash Ugrave Uacute Ucircumflex Udieresis Yacute Thorn
+             germandbls agrave aacute acircumflex atilde adieresis aring ae ccedilla egrave
+             eacute ecircumflex edieresis igrave iacute icircumflex idieresis eth ntilde ograve
+             oacute ocircumflex otilde odieresis divide oslash ugrave uacute ucircumflex
+             udieresis yacute thorn ydieresis)
+  @more %{
+    "quoteleft" => "‘",
+    "quoteright" => "’",
+    "quotedblleft" => "“",
+    "quotedblright" => "”",
+    "quotesinglbase" => "‚",
+    "quotedblbase" => "„",
+    "guilsinglleft" => "‹",
+    "guilsinglright" => "›",
+    "endash" => "–",
+    "emdash" => "—",
+    "minus" => "−",
+    "bullet" => "•",
+    "ellipsis" => "…",
+    "dagger" => "†",
+    "daggerdbl" => "‡",
+    "perthousand" => "‰",
+    "florin" => "ƒ",
+    "fraction" => "⁄",
+    "trademark" => "™",
+    "Euro" => "€",
+    "OE" => "Œ",
+    "oe" => "œ",
+    "Scaron" => "Š",
+    "scaron" => "š",
+    "Zcaron" => "Ž",
+    "zcaron" => "ž",
+    "Ydieresis" => "Ÿ",
+    "Lslash" => "Ł",
+    "lslash" => "ł",
+    "dotlessi" => "ı",
+    "circumflex" => "ˆ",
+    "tilde" => "˜",
+    "caron" => "ˇ",
+    "breve" => "˘",
+    "ring" => "˚",
+    "ff" => "ff",
+    "fi" => "fi",
+    "fl" => "fl",
+    "ffi" => "ffi",
+    "ffl" => "ffl",
+    "alpha" => "α",
+    "beta" => "β",
+    "gamma" => "γ",
+    "delta" => "δ",
+    "epsilon" => "ε",
+    "theta" => "θ",
+    "lambda" => "λ",
+    "pi" => "π",
+    "sigma" => "σ",
+    "tau" => "τ",
+    "phi" => "φ",
+    "omega" => "ω",
+    "Delta" => "Δ",
+    "Sigma" => "Σ",
+    "Omega" => "Ω",
+    "infinity" => "∞",
+    "lessequal" => "≤",
+    "greaterequal" => "≥",
+    "notequal" => "≠",
+    "arrowright" => "→"
+  }
+  @glyphs Enum.zip(@ascii, Enum.map(32..126, &<<&1::utf8>>))
+          |> Enum.concat(Enum.zip(@latin1, Enum.map(160..255, &<<&1::utf8>>)))
+          |> Map.new()
+          |> Map.merge(@more)
+
+  # What Windows-1252 has where Latin-1 has control characters.
+  @cp1252 Enum.zip(
+            [128] ++ Enum.to_list(130..140) ++ [142] ++ Enum.to_list(145..156) ++ [158, 159],
+            ~w(€ ‚ ƒ „ … † ‡ ˆ ‰ Š ‹ Œ Ž ‘ ’ “ ” • – — ˜ ™ š › œ ž Ÿ)
+          )
+  @winansi Map.new(Enum.concat(32..126, 160..255), &{&1, <<&1::utf8>>})
+           |> Map.merge(Map.new(@cp1252))
+
+  # Mac Roman and Adobe's StandardEncoding, from code 128 up. "." is unused.
+  @macroman Map.merge(
+              Map.new(32..126, &{&1, <<&1>>}),
+              ~w(Ä Å Ç É Ñ Ö Ü á à â ä ã å ç é è ê ë í ì î ï ñ ó ò ô ö õ ú ù û ü † ° ¢ £ § • ¶ ß
+                 ® © ™ ´ ¨ ≠ Æ Ø ∞ ± ≤ ≥ ¥ µ ∂ ∑ ∏ π ∫ ª º Ω æ ø ¿ ¡ ¬ √ ƒ ≈ ∆ « » … . À Ã Õ Œ œ
+                 – — “ ” ‘ ’ ÷ ◊ ÿ Ÿ ⁄ € ‹ › fi fl ‡ · ‚ „ ‰ Â Ê Á Ë È Í Î Ï Ì Ó Ô . Ò Ú Û Ù ı)
+              |> Enum.with_index(128)
+              |> Map.new(fn {char, code} -> {code, if(char == ".", do: " ", else: char)} end)
+            )
+  @standard Map.new(32..126, &{&1, <<&1>>})
+            |> Map.merge(%{39 => "’", 96 => "‘"})
+            |> Map.merge(
+              ~w(¡ ¢ £ ⁄ ¥ ƒ § ¤ ' “ « ‹ › fi fl . – † ‡ · . ¶ • ‚ „ ” » … ‰ . ¿)
+              |> Enum.with_index(161)
+              |> Map.new()
+              |> Map.drop([176, 181, 190])
+            )
+            |> Map.merge(%{208 => "—", 225 => "Æ", 232 => "Ł", 233 => "Ø", 234 => "Œ"})
+            |> Map.merge(%{
+              241 => "æ",
+              245 => "ı",
+              248 => "ł",
+              249 => "ø",
+              250 => "œ",
+              251 => "ß"
+            })
+
+  # Files may leave out the widths of the standard fonts. ASCII, in code order.
+  @helvetica ~w(278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556
+                556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778
+                722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278
+                278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556
+                556 556 333 500 278 556 500 722 500 500 500 334 260 334 584)
+  @helvetica_bold ~w(278 333 474 556 556 889 722 238 333 333 389 584 278 333 278 278 556 556 556
+                     556 556 556 556 556 556 556 333 333 584 584 584 611 975 722 722 722 722 667
+                     611 778 722 278 556 722 611 833 722 778 667 778 722 667 611 722 667 944 667
+                     667 611 333 278 333 584 556 333 556 611 556 611 556 333 611 611 278 278 556
+                     278 889 611 611 611 611 389 556 333 611 556 778 556 556 500 389 280 389 584)
+  @times ~w(250 333 408 500 500 833 778 180 333 333 500 564 250 333 250 278 500 500 500 500 500
+            500 500 500 500 500 278 278 564 564 564 444 921 722 667 667 722 611 556 722 722 333
+            389 722 611 889 722 722 556 722 667 556 611 722 722 944 722 722 611 333 278 333 469
+            500 333 444 500 444 500 444 333 500 500 278 278 500 278 778 500 500 500 500 333 389
+            278 500 500 722 500 500 444 480 200 480 541)
+  @times_bold ~w(250 333 555 500 500 1000 833 278 333 333 500 570 250 333 250 278 500 500 500 500
+                 500 500 500 500 500 500 333 333 570 570 570 500 930 722 667 722 722 667 611 778
+                 778 389 500 778 667 944 722 778 611 778 722 556 667 722 722 1000 722 722 667 333
+                 278 333 581 500 333 500 556 444 556 444 333 500 556 278 333 556 278 833 556 500
+                 556 556 444 389 333 556 500 722 500 500 444 394 220 394 520)
+  @metrics Map.new(
+             [
+               {:helvetica, @helvetica},
+               {:helvetica_bold, @helvetica_bold},
+               {:times, @times},
+               {:times_bold, @times_bold}
+             ],
+             fn {name, widths} ->
+               {name,
+                widths
+                |> Enum.map(&String.to_integer/1)
+                |> Enum.with_index(32)
+                |> Map.new(fn {width, code} -> {code, width} end)}
+             end
+           )
+
+  # `get` follows a reference, `decode` gives the bytes of a stream.
+  def load(dict, get, decode) do
+    cmap =
+      case get.(dict["ToUnicode"]) do
+        {:stream, _, _} = stream -> stream |> decode.() |> cmap()
+        _ -> %{}
+      end
+
+    case dict["Subtype"] do
+      {:name, "Type0"} ->
+        descendant = dict["DescendantFonts"] |> get.() |> List.wrap() |> List.first() |> get.()
+        widths = descendant["W"] |> get.() |> cid_widths(get, %{})
+        %{bytes: 2, chars: cmap, widths: widths, default: get.(descendant["DW"]) || 1000}
+
+      subtype ->
+        chars = Map.merge(encoding(get.(dict["Encoding"]), get), cmap)
+        {widths, default} = widths(dict, get)
+        # A Type 3 font has its own scale, usually far from a thousandth.
+        scale = if subtype == {:name, "Type3"}, do: type3_scale(dict, get), else: 1
+        widths = Map.new(widths, fn {code, width} -> {code, width * scale} end)
+        %{bytes: 1, chars: chars, widths: widths, default: default}
+    end
+  end
+
+  def glyphs(font, bytes) do
+    size = font.bytes * 8
+
+    for <<code::size(^size) <- bytes>> do
+      text = Map.get(font.chars, code, "")
+      {text, Map.get(font.widths, code, font.default), font.bytes == 1 and code == 32}
+    end
+  end
+
+  defp type3_scale(dict, get) do
+    case get.(dict["FontMatrix"]) do
+      [a | _] when is_number(a) -> a * 1000
+      _ -> 1
+    end
+  end
+
+  defp encoding({:name, "WinAnsiEncoding"}, _get), do: @winansi
+  defp encoding({:name, "MacRomanEncoding"}, _get), do: @macroman
+
+  defp encoding(%{} = dict, get) do
+    differences = dict["Differences"] |> get.() |> List.wrap()
+
+    {chars, _} =
+      Enum.reduce(differences, {encoding(get.(dict["BaseEncoding"]), get), 0}, fn
+        code, {chars, _} when is_integer(code) -> {chars, code}
+        {:name, name}, {chars, code} -> {Map.put(chars, code, glyph(name)), code + 1}
+        _, acc -> acc
+      end)
+
+    chars
+  end
+
+  defp encoding(_, _get), do: @standard
+
+  defp glyph(name) do
+    # "a.sc" is a variant of "a".
+    base = name |> String.split(".") |> hd()
+
+    with nil <- @glyphs[base],
+         [_, hex] <- Regex.run(~r/\A(?:uni|u)([0-9A-F]{4,6})\z/, base),
+         text when is_binary(text) <- :unicode.characters_to_binary([String.to_integer(hex, 16)]) do
+      text
+    else
+      text when is_binary(text) -> text
+      _ -> ""
+    end
+  end
+
+  defp widths(dict, get) do
+    first = get.(dict["FirstChar"]) || 0
+
+    case get.(dict["Widths"]) do
+      [_ | _] = widths ->
+        widths =
+          for {w, i} <- Enum.with_index(widths, first), w = get.(w), is_number(w), do: {i, w}
+
+        descriptor = get.(dict["FontDescriptor"]) || %{}
+        {Map.new(widths), get.(descriptor["MissingWidth"]) || 0}
+
+      _ ->
+        standard_widths(dict["BaseFont"])
+    end
+  end
+
+  defp standard_widths({:name, name}) do
+    bold? = name =~ ~r/bold/i
+
+    cond do
+      name =~ ~r/courier/i -> {%{}, 600}
+      name =~ ~r/times/i -> {@metrics[if(bold?, do: :times_bold, else: :times)], 500}
+      true -> {@metrics[if(bold?, do: :helvetica_bold, else: :helvetica)], 556}
+    end
+  end
+
+  defp standard_widths(_), do: {@metrics.helvetica, 556}
+
+  # [first [w w w] first last w ...]
+  defp cid_widths([first, second | rest], get, acc) do
+    case {get.(second), rest} do
+      {widths, _} when is_list(widths) ->
+        acc = widths |> Enum.map(get) |> Enum.with_index(first) |> Enum.reduce(acc, &put_width/2)
+        cid_widths(rest, get, acc)
+
+      {last, [width | rest]} when is_integer(last) and (last - first) in 0..0xFFFF ->
+        cid_widths(rest, get, Enum.reduce(first..last, acc, &Map.put(&2, &1, width)))
+
+      _ ->
+        acc
+    end
+  end
+
+  defp cid_widths(_, _get, acc), do: acc
+
+  defp put_width({width, code}, acc), do: Map.put(acc, code, width)
+
+  # A ToUnicode CMap, as %{code => text}.
+  defp cmap(data), do: data |> Parser.tokens() |> cmap([], %{})
+
+  defp cmap([{:op, "beginbfchar"} | rest], _, acc), do: cmap(rest, [], acc)
+  defp cmap([{:op, "beginbfrange"} | rest], _, acc), do: cmap(rest, [], acc)
+
+  defp cmap([{:op, "endbfchar"} | rest], args, acc) do
+    pairs = args |> Enum.reverse() |> Enum.chunk_every(2, 2, :discard)
+
+    acc =
+      for [{:string, code}, {:string, text}] <- pairs, into: acc do
+        {:binary.decode_unsigned(code), utf16(text)}
+      end
+
+    cmap(rest, [], acc)
+  end
+
+  defp cmap([{:op, "endbfrange"} | rest], args, acc) do
+    ranges = args |> Enum.reverse() |> Enum.chunk_every(3, 3, :discard)
+
+    acc =
+      for [{:string, first}, {:string, last}, target] <- ranges,
+          first = :binary.decode_unsigned(first),
+          last = min(:binary.decode_unsigned(last), first + 0xFFFF),
+          last >= first,
+          pair <- range(first..last, target),
+          into: acc,
+          do: pair
+
+    cmap(rest, [], acc)
+  end
+
+  defp cmap([token | rest], args, acc), do: cmap(rest, [token | args], acc)
+  defp cmap([], _args, acc), do: acc
+
+  defp range(codes, targets) when is_list(targets) do
+    for {code, {:string, text}} <- Enum.zip(codes, targets), do: {code, utf16(text)}
+  end
+
+  # Only the last two bytes count up along the range.
+  defp range(codes, {:string, text}) when byte_size(text) >= 2 do
+    prefix = binary_part(text, 0, byte_size(text) - 2)
+    <<start::16>> = binary_part(text, byte_size(text), -2)
+    for code <- codes, do: {code, utf16(<<prefix::binary, start + code - codes.first::16>>)}
+  end
+
+  defp range(_codes, _target), do: []
+
+  @ligatures %{"ﬀ" => "ff", "ﬁ" => "fi", "ﬂ" => "fl", "ﬃ" => "ffi", "ﬄ" => "ffl"}
+
+  defp utf16(<<byte>>), do: <<byte::utf8>>
+
+  defp utf16(bytes) do
+    case :unicode.characters_to_binary(bytes, {:utf16, :big}) do
+      <<0>> -> ""
+      text when is_binary(text) -> Map.get(@ligatures, text, text)
+      _ -> ""
+    end
+  end
+end
