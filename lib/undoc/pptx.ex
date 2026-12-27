@@ -1,0 +1,161 @@
+defmodule Undoc.Pptx do
+  @moduledoc false
+
+  import Undoc.Xml, only: [attr: 2, children: 2, child: 2, find: 2, text_of: 1]
+  alias Undoc.{Package, Table, Zip}
+
+  @presentation "ppt/presentation.xml"
+
+  def convert(binary, opts) do
+    zip = Zip.open(binary, opts[:max_size])
+    rels = Package.rels(zip, @presentation)
+
+    zip
+    |> Package.xml(@presentation)
+    |> child("sldIdLst")
+    |> children("sldId")
+    |> Enum.map(&elem(rels[attr(&1, "r:id")], 1))
+    |> Enum.with_index(1)
+    |> Enum.map_join("\n\n", fn {path, number} ->
+      "<!-- Slide number: #{number} -->\n" <> slide(zip, path)
+    end)
+  end
+
+  defp slide(zip, path) do
+    rels = Package.rels(zip, path)
+
+    content =
+      zip
+      |> Package.xml(path)
+      |> child(["cSld", "spTree"])
+      |> shapes(%{zip: zip, rels: rels})
+      |> String.replace(~r/\n{3,}/, "\n\n")
+      |> String.trim()
+
+    notes =
+      for {"notesSlide", notes_path} <- Map.values(rels),
+          shape <- zip |> Package.xml(notes_path) |> find("sp"),
+          placeholder(shape) == "body",
+          text = shape |> child("txBody") |> body_text() |> String.trim(),
+          text != "",
+          do: "\n\n### Notes:\n" <> text
+
+    "#{content}#{notes}"
+  end
+
+  # Reading order is top to bottom, then left to right. A shape without a
+  # position takes it from the slide layout and is read first.
+  defp shapes({_, _, nodes}, context) do
+    nodes
+    |> Enum.filter(&is_tuple/1)
+    |> Enum.sort_by(&position/1)
+    |> Enum.map_join(&shape(&1, context))
+  end
+
+  defp position(shape) do
+    offset =
+      child(shape, ["spPr", "xfrm", "off"]) || child(shape, ["grpSpPr", "xfrm", "off"]) ||
+        child(shape, ["xfrm", "off"])
+
+    case offset do
+      nil -> {-1.0e12, 0}
+      offset -> {String.to_integer(attr(offset, "y")), String.to_integer(attr(offset, "x"))}
+    end
+  end
+
+  defp shape({"grpSp", _, _} = group, context), do: shapes(group, context)
+
+  defp shape({"AlternateContent", _, _} = node, context) do
+    shapes(child(node, "Choice") || child(node, "Fallback"), context)
+  end
+
+  defp shape({"sp", _, _} = shape, _context) do
+    text = shape |> child("txBody") |> body_text()
+
+    cond do
+      String.trim(text) == "" -> ""
+      placeholder(shape) in ~w(title ctrTitle) -> "# " <> String.replace(text, "\n", " ") <> "\n"
+      true -> text <> "\n"
+    end
+  end
+
+  defp shape({"pic", _, _} = picture, context) do
+    properties = child(picture, ["nvPicPr", "cNvPr"])
+    description = String.trim(attr(properties, "descr") || "")
+    alt = if description == "", do: attr(properties, "name"), else: description
+    blip = child(picture, ["blipFill", "blip"])
+    svg = blip |> find("svgBlip") |> List.first()
+
+    file =
+      case context.rels[attr(blip, "r:embed") || attr(svg, "r:embed")] do
+        {_, path} -> Path.basename(path)
+        nil -> ""
+      end
+
+    "\n![#{String.replace(alt || "", ~r/[\s\[\]]+/, " ")}](#{file})\n"
+  end
+
+  defp shape({"graphicFrame", _, _} = frame, context) do
+    data = child(frame, ["graphic", "graphicData"])
+
+    cond do
+      table = child(data, "tbl") ->
+        "\n" <> (table |> children("tr") |> Enum.map(&cells/1) |> Table.render()) <> "\n\n"
+
+      chart = child(data, "chart") ->
+        {_, path} = context.rels[attr(chart, "r:id")]
+        context.zip |> Package.xml(path) |> chart()
+
+      true ->
+        ""
+    end
+  end
+
+  defp shape(_other, _context), do: ""
+
+  defp cells(row) do
+    for cell <- children(row, "tc"), do: cell |> child("txBody") |> body_text()
+  end
+
+  defp placeholder(shape) do
+    case child(shape, ["nvSpPr", "nvPr", "ph"]) do
+      nil -> nil
+      ph -> attr(ph, "type") || "obj"
+    end
+  end
+
+  defp body_text(body) do
+    body
+    |> children("p")
+    |> Enum.map_join("\n", fn {_, _, nodes} ->
+      Enum.map_join(nodes, fn
+        {tag, _, _} = run when tag in ~w(r fld) -> run |> child("t") |> text_of()
+        {"br", _, _} -> "\n"
+        _ -> ""
+      end)
+    end)
+  end
+
+  # The values Office caches in the chart, one column per series.
+  defp chart(xml) do
+    series = find(xml, "ser")
+    title = xml |> child(["chart", "title"]) |> find("t") |> Enum.map_join(&text_of/1)
+    columns = Enum.map(series, &points(child(&1, "val") || child(&1, "yVal")))
+    categories = series |> List.first() |> then(&points(child(&1, "cat") || child(&1, "xVal")))
+
+    header = ["Category" | Enum.map(series, &(&1 |> child("tx") |> find("v") |> first_text()))]
+    indexes = [categories | columns] |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
+    rows = for i <- indexes, do: Enum.map([categories | columns], &Map.get(&1, i, ""))
+
+    heading = if title == "", do: "### Chart", else: "### Chart: " <> title
+    "\n#{heading}\n\n#{Table.render([header | rows])}\n\n"
+  end
+
+  defp points(node) do
+    for point <- find(node, "pt"), into: %{} do
+      {String.to_integer(attr(point, "idx")), point |> child("v") |> text_of()}
+    end
+  end
+
+  defp first_text(nodes), do: nodes |> List.first() |> text_of()
+end
