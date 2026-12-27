@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Tables in PDFs are found also when a title spans several columns above them.
+- The parts of a formula or a diagram are taken for a table less often.
+
 ## 0.3.0
 
 - Titles in PDFs become headings. They are found from the size of the text, or

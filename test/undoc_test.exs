@@ -284,6 +284,37 @@ defmodule UndocTest do
                "# Title\n\n## 2.1 Set up\n\nBody text that is long enough.\n\nTotal due\n\n2.1 Set up 14\n\nMore body text."
     end
 
+    test "a title over several columns doesn't hide the table below it" do
+      rows =
+        for {name, i} <- Enum.with_index(~w(Small Medium Large)) do
+          y = 660 - i * 14
+
+          text(50, y, name) <>
+            text(150, y, "12#{i}M") <> text(250, y, "76#{i}") <> text(350, y, "0.5M")
+        end
+
+      content =
+        text(50, 688, "Name") <>
+          text(150, 688, "Measured on the first and the second") <>
+          text(50, 674, "Model") <>
+          text(150, 674, "Params") <>
+          text(250, 674, "Width") <>
+          text(350, 674, "Batch") <> Enum.join(rows)
+
+      assert Undoc.convert!(pdf_page(content)) =~
+               "| Model | Params | Width | Batch |\n| --- | --- | --- | --- |\n| Small | 120M | 760 | 0.5M |"
+    end
+
+    test "the parts of a formula are not a table" do
+      content =
+        for {row, y} <- [{~w(a b x), 700}, {~w(c d y), 686}, {~w(e f z), 672}],
+            {part, x} <- Enum.zip(row, [50, 150, 250]),
+            into: "",
+            do: text(x, y, part)
+
+      refute Undoc.convert!(pdf_page(content)) =~ "|"
+    end
+
     test "encrypted files open when they need no password" do
       for name <- ~w(rc4_40 rc4_128 aes_128 aes_256_r5 aes_256) do
         assert fixture("encrypted_#{name}.pdf") == "Encrypted, but no password needed."
