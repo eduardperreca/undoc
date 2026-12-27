@@ -42,16 +42,17 @@ defmodule Undoc.Pdf do
     context = %{get: get, decode: decode}
 
     # Fonts are shared between pages, and parsing them is most of the work.
-    {pages, _fonts} =
-      Enum.map_reduce(pages, %{}, fn page, fonts ->
+    {pages, _seen} =
+      Enum.map_reduce(pages, {%{}, %{}}, fn page, {fonts, votes} ->
         state = draw(page, context, fonts)
-        {{state.runs |> Enum.reverse() |> layout(state.edges), sizes(state.runs)}, state.fonts}
+        {runs, votes} = state.runs |> Enum.reverse() |> prepare_rtl(votes)
+        {{layout(runs, state.edges), sizes(state.runs)}, {state.fonts, votes}}
       end)
 
     sizes = pages |> Enum.map(&elem(&1, 1)) |> Enum.reduce(%{}, &add_sizes/2)
     pages = Enum.map(pages, &elem(&1, 0))
     levels = heading_levels(pages, sizes)
-    texts = pages |> Enum.map(&page_text(&1, levels)) |> Hyphen.join()
+    texts = pages |> Enum.map(&page_text(&1, levels)) |> Bidi.persian() |> Hyphen.join()
 
     if Enum.all?(texts, &(&1 == "")), do: raise(Undoc.Error, reason: :no_text)
     texts
@@ -438,8 +439,17 @@ defmodule Undoc.Pdf do
   end
 
   # Makes one run of each line that has Hebrew or Arabic in it.
+  defp prepare_rtl(runs, votes) do
+    if rtl?(runs) do
+      {runs, votes} = Bidi.brackets(runs, votes)
+      {Bidi.non_joiners(runs), votes}
+    else
+      {runs, votes}
+    end
+  end
+
   defp rtl_lines(runs) do
-    if Enum.any?(runs, &Bidi.rtl?(&1.text)) do
+    if rtl?(runs) do
       runs
       |> Enum.chunk_while([], &same_line/2, &{:cont, Enum.reverse(&1), []})
       |> Enum.flat_map(&join_rtl/1)
@@ -456,8 +466,10 @@ defmodule Undoc.Pdf do
       else: {:cont, Enum.reverse(line), [run]}
   end
 
+  defp rtl?(runs), do: Enum.any?(runs, &Bidi.rtl?(&1.text))
+
   defp join_rtl(line),
-    do: if(Enum.any?(line, &Bidi.rtl?(&1.text)), do: [join(line)], else: line)
+    do: if(rtl?(line), do: [join(line)], else: line)
 
   defp join([first | _] = line) do
     left = line |> Enum.map(& &1.x) |> Enum.min()
