@@ -305,6 +305,28 @@ defmodule UndocTest do
                "| Name Model | Measured on both, twice Params | Measured on both, twice Width | Batch |\n| --- | --- | --- | --- |\n| Small | 120M | 760 | 0.5M |"
     end
 
+    test "a title belongs to all the columns it is centred on, and close titles stay apart" do
+      rows =
+        for i <- 0..2 do
+          y = 660 - i * 14
+
+          text(50, y, "Row #{i}") <>
+            Enum.map_join(1..4, &text(60 + &1 * 80, y, "#{&1}#{i}.5")) <>
+            text(460, y, "8#{i}.5") <> text(510, y, "9#{i}.5")
+        end
+
+      # The first title is over the two columns in the middle of its four.
+      content =
+        text(221, 674, "Amount to pay now") <>
+          text(455, 674, "Size") <> text(490, 674, "Learning rate") <> Enum.join(rows)
+
+      amounts = String.duplicate("Amount to pay now | ", 4)
+
+      assert Undoc.convert!(pdf_page(content)) =~
+               "| | #{amounts}Size | Learning rate |\n| --- | --- | --- | --- | --- | --- | --- |\n" <>
+                 "| Row 0 | 10.5 | 20.5 | 30.5 | 40.5 | 80.5 | 90.5 |"
+    end
+
     test "the parts of a formula are not a table" do
       content =
         for {row, y} <- [{~w(a b x), 700}, {~w(c d y), 686}, {~w(e f z), 672}],
