@@ -1,0 +1,120 @@
+# undoc
+
+[![CI](https://github.com/eduardperreca/undoc/actions/workflows/ci.yml/badge.svg)](https://github.com/eduardperreca/undoc/actions/workflows/ci.yml)
+
+Turn PDF, Word, PowerPoint, Excel, EPUB and HTML files into Markdown that an
+LLM can read. A port of Microsoft's
+[MarkItDown](https://github.com/microsoft/markitdown) in pure Elixir: no
+Python, no NIFs, no external programs.
+
+```elixir
+iex> {:ok, markdown} = Undoc.convert_file("slides.pptx")
+iex> IO.puts(markdown)
+```
+
+```markdown
+<!-- Slide number: 3 -->
+# A table to test parsing:
+| ColA | ColB | ColC |
+| --- | --- | --- |
+| 1 | 2 | 3 |
+
+<!-- Slide number: 4 -->
+# A chart to test parsing:
+
+### Chart: Sales
+
+| Category | Series 1 |
+| --- | --- |
+| 2000 | 2000 |
+| 2001 | 2001 |
+```
+
+## Install
+
+```elixir
+# mix.exs
+{:undoc, github: "eduardperreca/undoc"}
+```
+
+It needs Elixir 1.18 or later. [Floki](https://hex.pm/packages/floki) is the
+only dependency.
+
+## Use
+
+```elixir
+Undoc.convert_file("report.pdf")           # {:ok, markdown} | {:error, %Undoc.Error{}}
+Undoc.convert(binary)                      # detects the format from the content
+Undoc.convert(binary, format: :csv)        # CSV looks like plain text, so say so
+Undoc.convert_file!("report.pdf")          # returns the Markdown or raises
+```
+
+In a LiveView upload:
+
+```elixir
+consume_uploaded_entries(socket, :document, fn %{path: path}, _entry ->
+  with {:ok, binary} <- File.read(path), do: {:ok, Undoc.convert(binary)}
+end)
+```
+
+From the shell:
+
+```sh
+mix escript.install github eduardperreca/undoc
+undoc report.docx > report.md
+```
+
+## What it reads
+
+| Format | What you get |
+| --- | --- |
+| PDF | Text in reading order, columns included, with paragraphs |
+| DOCX | Headings, nested lists, tables, links, footnotes, equations as LaTeX |
+| PPTX | Titles, text, tables, chart data and speaker notes, slide by slide |
+| XLSX | One table per sheet, with dates as dates |
+| EPUB | Metadata and chapters |
+| HTML | Everything Markdown can express, `rowspan` and `colspan` included |
+| RSS, Atom | Entries with their dates and full content |
+| CSV, TSV | A table. Commas, semicolons and tabs are detected |
+| Jupyter | Markdown and code cells |
+| ZIP | Every file inside that it can read |
+| Text, JSON, XML | As they are, in UTF-8 |
+
+## Uploads from strangers
+
+Documents are untrusted input, so:
+
+- Compressed data is inflated up to `:max_size` (256 MiB by default), whatever
+  size the file claims. A zip bomb returns `{:error, %Undoc.Error{reason: :too_large}}`.
+- XML entities are refused, and nothing is ever fetched from the network.
+- A damaged file returns an error. It doesn't raise.
+
+`:max_size` doesn't bound time. Run conversions in a `Task` with a timeout if
+your users can upload anything.
+
+## Compared with MarkItDown
+
+The tests use MarkItDown's own fixtures and check for the same content. These
+differences are on purpose:
+
+- The first row of a table is its header. MarkItDown adds an empty one to Word
+  tables that don't mark theirs.
+- Empty spreadsheet cells are empty, not `NaN`. Empty rows and columns go away.
+- Word's "Title" style is a `#` heading, and footnotes are kept.
+- Images keep the name they have inside the file. The bytes are left out.
+- Feeds give the full content of an entry, or its summary, but not both.
+
+Not here yet:
+
+- **Tables in PDFs.** Their text comes out line by line. MarkItDown rebuilds some.
+- **Scanned PDFs.** There is no OCR: you get `reason: :no_text`.
+- **PDFs with a password**, and CJK fonts that carry no Unicode map.
+- `.xls`, Outlook `.msg`, audio, image captions, YouTube and other URLs.
+- Text encodings other than UTF-8, UTF-16 and Latin-1.
+
+If you need those today and can ship a NIF,
+[kreuzberg](https://hex.pm/packages/kreuzberg) covers more formats.
+
+## License
+
+MIT. Ported from MarkItDown, Copyright (c) Microsoft Corporation, MIT.
