@@ -9,7 +9,7 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 - [x] Fewer formulas and diagrams taken for tables
 - [x] Words split by a hyphen at the end of a line
 - [x] Symbols of LaTeX files with compact (CFF) fonts
-- [ ] Titles over many columns named for all of them, not only the nearest
+- [x] Titles over many columns named for all of them, not only the nearest
 
 ## 0.5: images
 
