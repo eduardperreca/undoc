@@ -1,0 +1,200 @@
+defmodule Undoc.Docx do
+  @moduledoc false
+  # Turns WordprocessingML into HTML nodes and renders those.
+
+  import Undoc.Xml, only: [attr: 2, children: 2, child: 2, find: 2, text_of: 1]
+  alias Undoc.{Html, Math, Package, Zip}
+
+  @document "word/document.xml"
+  # Properties, field codes and deleted text (tracked changes).
+  @skip ~w(rPr pPr tblPr tblGrid trPr tcPr sectPr sdtPr sdtEndPr instrText del moveFrom Fallback)
+
+  def convert(binary, opts) do
+    zip = Zip.open(binary, opts[:max_size])
+
+    context = %{
+      rels: Package.rels(zip, @document),
+      styles: styles(Package.xml(zip, "word/styles.xml")),
+      ordered: ordered(Package.xml(zip, "word/numbering.xml"))
+    }
+
+    body = zip |> Package.xml(@document) |> child("body")
+    markdown = body |> nodes(context) |> Html.render()
+
+    notes =
+      for {file, tag, mark} <- [{"footnotes", "footnote", ""}, {"endnotes", "endnote", "e"}],
+          note <- children(Package.xml(zip, "word/#{file}.xml"), tag),
+          # Separators are stored as notes with a type.
+          attr(note, "w:type") in [nil, "normal"],
+          text = note |> nodes(context) |> Html.render(),
+          text != "",
+          do: "[^#{mark}#{attr(note, "w:id")}]: " <> String.replace(text, "\n", "\n    ")
+
+    Enum.join([markdown | notes], "\n\n")
+  end
+
+  # %{style_id => %{heading: 1..6 | nil, num: numPr | nil}}
+  defp styles(xml) do
+    for style <- children(xml, "style"), into: %{} do
+      name = style |> child("name") |> attr("w:val") |> to_string() |> String.downcase()
+      outline = style |> child(["pPr", "outlineLvl"]) |> attr("w:val")
+
+      heading =
+        case {name, outline} do
+          {"title", _} -> 1
+          {"heading " <> n, _} when n in ~w(1 2 3 4 5 6) -> String.to_integer(n)
+          {_, n} when n in ~w(0 1 2 3 4 5) -> String.to_integer(n) + 1
+          _ -> nil
+        end
+
+      {attr(style, "w:styleId"), %{heading: heading, num: child(style, ["pPr", "numPr"])}}
+    end
+  end
+
+  # The {numId, level} pairs that are numbered rather than bulleted.
+  defp ordered(xml) do
+    levels =
+      for abstract <- children(xml, "abstractNum"),
+          level <- children(abstract, "lvl"),
+          (level |> child("numFmt") |> attr("w:val")) not in [nil, "bullet", "none"],
+          do: {attr(abstract, "w:abstractNumId"), attr(level, "w:ilvl")}
+
+    for num <- children(xml, "num"),
+        {abstract, level} <- levels,
+        abstract == num |> child("abstractNumId") |> attr("w:val"),
+        into: MapSet.new(),
+        do: {attr(num, "w:numId"), String.to_integer(level)}
+  end
+
+  defp nodes({_, _, children}, context) do
+    children |> Enum.flat_map(&node(&1, context)) |> lists() |> merge()
+  end
+
+  defp node(text, _) when is_binary(text), do: []
+  defp node({tag, _, _}, _) when tag in @skip, do: []
+  defp node({"p", _, _} = p, context), do: paragraph(p, context)
+  defp node({"r", _, _} = run, context), do: run(run, context)
+  defp node({"t", _, _} = t, _), do: [text_of(t)]
+  defp node({"tab", _, _}, _), do: [" "]
+  defp node({"noBreakHyphen", _, _}, _), do: ["-"]
+  defp node({"br", _, _}, _), do: [{"br", [], []}]
+  defp node({"oMathPara", _, _} = math, _), do: [{:raw, "\n\n$$#{Math.latex(math)}$$\n\n"}]
+  defp node({"oMath", _, _} = math, _), do: [{:raw, "$#{Math.latex(math)}$"}]
+  defp node({"footnoteReference", _, _} = ref, _), do: [{:raw, "[^#{attr(ref, "w:id")}]"}]
+  defp node({"endnoteReference", _, _} = ref, _), do: [{:raw, "[^e#{attr(ref, "w:id")}]"}]
+
+  defp node({"hyperlink", _, _} = link, context) do
+    href =
+      case context.rels[attr(link, "r:id")] do
+        {_, target} -> target
+        nil -> ""
+      end
+
+    [{"a", [{"href", href}], nodes(link, context)}]
+  end
+
+  defp node({"tbl", _, _} = table, context) do
+    rows =
+      for row <- find_rows(table) do
+        cells =
+          for cell <- children(row, "tc") do
+            span = cell |> child(["tcPr", "gridSpan"]) |> attr("w:val")
+            {"td", [{"colspan", span || "1"}], nodes(cell, context)}
+          end
+
+        {"tr", [], cells}
+      end
+
+    [{"table", [], rows}]
+  end
+
+  defp node({"drawing", _, _} = drawing, context) do
+    alt = drawing |> find("docPr") |> List.first() |> attr("descr")
+
+    images =
+      for blip <- find(drawing, "blip"), {_, path} <- [context.rels[attr(blip, "r:embed")]] do
+        {"img", [{"src", Path.basename(path)}, {"alt", alt || ""}], []}
+      end
+
+    images ++ Enum.flat_map(find(drawing, "txbxContent"), &nodes(&1, context))
+  end
+
+  # Anything else (sdt, ins, smartTag, AlternateContent...) is a wrapper.
+  defp node({_, _, _} = other, context), do: nodes(other, context)
+
+  # Rows can sit inside content controls, but not inside a nested table.
+  defp find_rows({_, _, nodes}) do
+    Enum.flat_map(nodes, fn
+      {"tr", _, _} = row -> [row]
+      {tag, _, _} = node when tag in ~w(sdt sdtContent ins) -> find_rows(node)
+      _ -> []
+    end)
+  end
+
+  defp paragraph(p, context) do
+    style = context.styles[p |> child(["pPr", "pStyle"]) |> attr("w:val")] || %{}
+    num = child(p, ["pPr", "numPr"]) || style[:num]
+    id = num |> child("numId") |> attr("w:val")
+    level = String.to_integer(num |> child("ilvl") |> attr("w:val") || "0")
+    content = nodes(p, context)
+
+    cond do
+      style[:heading] -> [{"h#{style.heading}", [], content}]
+      id in [nil, "0"] -> [{"p", [], content}]
+      true -> [{:item, level, id, MapSet.member?(context.ordered, {id, level}), content}]
+    end
+  end
+
+  defp run(run, context) do
+    props = child(run, "rPr")
+
+    [{"b", "strong"}, {"i", "em"}, {"strike", "s"}]
+    |> Enum.filter(fn {prop, _} -> on?(child(props, prop)) end)
+    |> Enum.reduce(nodes(run, context), fn {_, tag}, content -> [{tag, [], content}] end)
+  end
+
+  defp on?(nil), do: false
+  defp on?(prop), do: attr(prop, "w:val") not in ~w(0 false none)
+
+  # Word splits one bold phrase in many runs. Merged, they give **one phrase**.
+  defp merge([{tag, [], a}, {tag, [], b} | rest]) when tag in ~w(strong em s),
+    do: merge([{tag, [], merge(a ++ b)} | rest])
+
+  defp merge([node | rest]), do: [node | merge(rest)]
+  defp merge([]), do: []
+
+  # Word has no list element, only paragraphs with a level. Runs of them are
+  # nested here. Numbering carries on after an interruption, as it does in Word.
+  defp lists(nodes, counts \\ %{})
+
+  defp lists([{:item, _, _, _, _} | _] = nodes, counts) do
+    {items, rest} = Enum.split_while(nodes, &match?({:item, _, _, _, _}, &1))
+    {lists, counts} = nest(items, counts, [])
+    lists ++ lists(rest, counts)
+  end
+
+  defp lists([node | rest], counts), do: [node | lists(rest, counts)]
+  defp lists([], _counts), do: []
+
+  defp nest([], counts, acc), do: {Enum.reverse(acc), counts}
+
+  defp nest([{:item, level, id, ordered?, _} | _] = items, counts, acc) do
+    {same, rest} =
+      Enum.split_while(items, fn {:item, l, i, _, _} -> l > level or {l, i} == {level, id} end)
+
+    start = Map.get(counts, {id, level}, 0) + 1
+    {entries, counts} = entries(same, level, counts, [])
+    counts = Map.put(counts, {id, level}, start + length(entries) - 1)
+    tag = if ordered?, do: "ol", else: "ul"
+    nest(rest, counts, [{tag, [{"start", "#{start}"}], entries} | acc])
+  end
+
+  defp entries([], _level, counts, acc), do: {Enum.reverse(acc), counts}
+
+  defp entries([{:item, _, _, _, content} | rest], level, counts, acc) do
+    {deeper, rest} = Enum.split_while(rest, fn {:item, l, _, _, _} -> l > level end)
+    counts = Map.reject(counts, fn {{_, l}, _} -> l > level end)
+    {nested, counts} = nest(deeper, counts, [])
+    entries(rest, level, counts, [{"li", [], content ++ nested} | acc])
+  end
+end
