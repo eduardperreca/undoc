@@ -1,0 +1,11 @@
+/_build/
+/cover/
+/deps/
+/doc/
+/tmp/
+/plts/
+erl_crash.dump
+*.ez
+undoc-*.tar
+/undoc
+.DS_Store
