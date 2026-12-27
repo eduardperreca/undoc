@@ -5,7 +5,7 @@ defmodule Undoc.Error do
   `:reason` is one of:
 
     * `:unsupported_format` - not a document this library reads.
-    * `:encrypted` - a password-protected PDF.
+    * `:encrypted` - a file that needs a password to open.
     * `:no_text` - a PDF with no text layer, usually a scan that needs OCR.
     * `:too_large` - the file expands past the `:max_size` option.
     * `{:malformed, term}` - the file is damaged.

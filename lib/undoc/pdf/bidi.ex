@@ -26,33 +26,33 @@ defmodule Undoc.Pdf.Bidi do
   # The text of a line, from runs with :text, :x, :width and :size.
   def text(runs) do
     runs = runs |> Enum.sort_by(& &1.x) |> attach_marks()
-    classes = Enum.map_join(runs, &class(&1.text))
 
     runs =
-      if mostly_rtl?(Enum.map_join(runs, & &1.text)) do
-        # Latin words and numbers inside keep their order.
-        runs |> flip(classes, ~r/L(?:[LNSO]*[LN])?|N+(?:SN+)*/) |> Enum.reverse()
-      else
-        flip(runs, classes, ~r/R(?:[RNSO]*R)?/)
-      end
+      if mostly_rtl?(Enum.map_join(runs, & &1.text)),
+        do: from_right(runs),
+        else: reorder(runs, ~r/R(?:[RNSO]*R)?/, &from_right/1)
 
     runs |> spaced() |> IO.iodata_to_binary() |> plain_letters()
   end
 
-  # Reverses the runs that each match covers. One letter of `classes` stands
-  # for one run.
-  defp flip(runs, classes, regex) do
-    {flipped, rest, at} =
+  # Latin words and numbers inside keep their order.
+  defp from_right(runs) do
+    runs |> reorder(~r/L(?:[LNSO]*[LN])?|N+(?:SN+)*/, &Enum.reverse/1) |> Enum.reverse()
+  end
+
+  # Applies `fun` to the runs that each match covers. The regex sees one letter
+  # for each run, its class.
+  defp reorder(runs, regex, fun) do
+    {done, rest, _at} =
       regex
-      |> Regex.scan(classes, return: :index)
+      |> Regex.scan(Enum.map_join(runs, &class(&1.text)), return: :index)
       |> Enum.reduce({[], runs, 0}, fn [{from, length}], {done, rest, at} ->
         {before, rest} = Enum.split(rest, from - at)
         {matched, rest} = Enum.split(rest, length)
-        {[Enum.reverse(matched), before | done], rest, from + length}
+        {[fun.(matched), before | done], rest, from + length}
       end)
 
-    _ = at
-    Enum.concat(Enum.reverse([rest | flipped]))
+    Enum.concat(Enum.reverse([rest | done]))
   end
 
   defp class(text) do

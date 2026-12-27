@@ -14,7 +14,23 @@ defmodule Undoc.Pdf do
   end
 
   # One text per page. Blank pages stay, so that the numbers are right.
+  #
+  # Garbage collection takes two thirds of the time on long files, because the
+  # heap is full of objects that stay. Starting from a larger heap (8 MB) avoids
+  # most of it. The settings of the caller's process are put back at the end.
   def pages(binary, opts) do
+    heap = Process.flag(:min_heap_size, 1_000_000)
+    binaries = Process.flag(:min_bin_vheap_size, 20_000_000)
+
+    try do
+      read_pages(binary, opts)
+    after
+      Process.flag(:min_heap_size, heap)
+      Process.flag(:min_bin_vheap_size, binaries)
+    end
+  end
+
+  defp read_pages(binary, opts) do
     budget = Parser.budget(opts[:max_size])
     {objects, trailers} = Parser.objects(binary, budget)
     get = &Parser.resolve(&1, objects)
@@ -426,9 +442,7 @@ defmodule Undoc.Pdf do
     if Enum.any?(runs, &Bidi.rtl?(&1.text)) do
       runs
       |> Enum.chunk_while([], &same_line/2, &{:cont, Enum.reverse(&1), []})
-      |> Enum.flat_map(fn line ->
-        if Enum.any?(line, &Bidi.rtl?(&1.text)), do: [join(line)], else: line
-      end)
+      |> Enum.flat_map(&join_rtl/1)
     else
       runs
     end
@@ -441,6 +455,9 @@ defmodule Undoc.Pdf do
       do: {:cont, [run | line]},
       else: {:cont, Enum.reverse(line), [run]}
   end
+
+  defp join_rtl(line),
+    do: if(Enum.any?(line, &Bidi.rtl?(&1.text)), do: [join(line)], else: line)
 
   defp join([first | _] = line) do
     left = line |> Enum.map(& &1.x) |> Enum.min()
