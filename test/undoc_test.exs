@@ -1,0 +1,313 @@
+defmodule UndocTest do
+  use ExUnit.Case, async: true
+
+  defp fixture(name), do: Undoc.convert_file!(Path.join("test/fixtures", name))
+
+  defp zip(files) do
+    {:ok, {_, binary}} =
+      :zip.create(~c"t.zip", for({n, c} <- files, do: {to_charlist(n), c}), [:memory])
+
+    binary
+  end
+
+  defp docx(body, extra \\ []) do
+    zip([
+      {"word/document.xml", ~s(<w:document xmlns:w="w"><w:body>#{body}</w:body></w:document>)}
+      | extra
+    ])
+  end
+
+  defp pdf(objects, trailer \\ "/Root 1 0 R") do
+    body = for {n, object} <- objects, do: ["#{n} 0 obj\n", object, "\nendobj\n"]
+    IO.iodata_to_binary(["%PDF-1.4\n", body, "trailer\n<< ", trailer, " >>"])
+  end
+
+  defp pdf_page(content, font \\ "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>") do
+    pdf([
+      {1, "<< /Type /Catalog /Pages 2 0 R >>"},
+      {2, "<< /Kids [3 0 R] /Resources << /Font << /F1 4 0 R >> >> >>"},
+      {3, "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>"},
+      {4, font},
+      {5, "<< /Length #{byte_size(content)} >>\nstream\n" <> content <> "\nendstream"}
+    ])
+  end
+
+  # What MarkItDown's own test suite expects of the same files.
+  describe "MarkItDown's fixtures" do
+    test "docx" do
+      markdown = fixture("test.docx")
+      assert markdown =~ "\n# Abstract\n"
+      assert markdown =~ "\n## d666f1f7-46cb-42bd-9a39-9a39cf2a509f\n"
+      assert markdown =~ "| 13 | 14 | 49e168b7-d2ae-407f-a055-2167576f39a1 | 15 | 16 | 17 |"
+      assert markdown =~ "](image1.png)"
+    end
+
+    test "docx equations" do
+      assert fixture("equations.docx") =~
+               "$$\\frac{a}{λ}=\\frac{m}{sin⁡θ}=\\frac{1}{sin⁡45.0^{∘}}=1.41.$$"
+    end
+
+    test "pptx" do
+      markdown = fixture("test.pptx")
+      assert markdown =~ "<!-- Slide number: 2 -->\n# 2cdda5c8-e50e-4db4-b5f0-9722a649f455"
+      assert markdown =~ "| 7 | 8 | 9 | 1b92870d-e3b5-4e65-8153-919f4ff45592 | 11 | 12 |"
+      assert markdown =~ "### Chart: a3f6004b-6f4f-4ea8-bee3-3741f4dc385f"
+      assert markdown =~ "| 2003 | 2003 |"
+      assert markdown =~ "Nested Shape\nThis is a nested shape"
+      assert markdown =~ "![This phrase of the caption is Human-written.](image2.jpg)"
+    end
+
+    test "xlsx" do
+      markdown = fixture("test.xlsx")
+
+      assert markdown =~
+               "## Sheet1\n\n| Alpha | Beta | Gamma | Delta |\n| --- | --- | --- | --- |"
+
+      assert markdown =~ "| 13 | 14 | 15 | affc7dad-52dc-4b98-9b5d-51e65d8a8ad0 |"
+    end
+
+    test "epub" do
+      markdown = fixture("test.epub")
+      assert markdown =~ "**Authors:** Test Author"
+      assert markdown =~ "# Chapter 1: Test Content\n\nThis is a **test** paragraph"
+      assert markdown =~ "* A bullet point\n* Another point"
+      assert markdown =~ "> This is a blockquote for testing"
+    end
+
+    test "ipynb" do
+      assert fixture("test_notebook.ipynb") =~ ~s(```python\n)
+    end
+
+    test "pdf with embedded fonts" do
+      markdown = fixture("test.pdf")
+      assert markdown =~ "While there is contemporaneous exploration of multi-agent approaches"
+      assert markdown =~ "encourage divergent thinking (Liang et al., 2023), improve factuality"
+    end
+
+    test "pdf with standard fonts" do
+      assert fixture("movie-theater-booking-2024.pdf") =~ "Order / Rev: 2024-12-5678"
+    end
+  end
+
+  describe "html" do
+    defp html(html), do: Undoc.convert!(html, format: :html)
+
+    test "blocks, emphasis and links" do
+      assert html("""
+             <html><body><h1>Title</h1><script>x()</script>
+             <p>Some <b>bold </b>text, <a href="/a b">a link</a> and
+             <a href="javascript:x()">no link</a>.</p><hr>
+             <p><img src="data:image/png;base64,AAAA" alt="pic"></p></body></html>
+             """) ==
+               "# Title\n\nSome **bold** text, [a link](/a%20b) and no link.\n\n---\n\n![pic](data:image/png;base64...)"
+    end
+
+    test "nested lists" do
+      assert html("<ol start=3><li>a<ul><li>b</li><li>c</li></ul></li><li><p>d</p></li></ol>") ==
+               "3. a\n   * b\n   * c\n4. d"
+    end
+
+    test "code keeps its layout and isn't escaped" do
+      assert html("<p>a_b</p><pre><code>x_y = 1\n\n\n  z</code></pre>") ==
+               "a\\_b\n\n```\nx_y = 1\n\n\n  z\n```"
+    end
+
+    test "table cells that span columns and rows" do
+      assert html("""
+             <table><tr><th>a</th><th colspan=2>b|c</th></tr>
+             <tr><td rowspan=2>1</td><td>2</td><td>3</td></tr>
+             <tr><td>4</td><td>5<br>6</td></tr></table>
+             """) == "| a | b\\|c |  |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n|  | 4 | 5 6 |"
+    end
+  end
+
+  describe "docx" do
+    test "split runs, toggled formatting, tracked changes and tables" do
+      body = """
+      <w:p><w:r><w:rPr><w:b/></w:rPr><w:t>one </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>phrase</w:t></w:r>
+      <w:r><w:rPr><w:b w:val="0"/></w:rPr><w:t xml:space="preserve"> plain</w:t></w:r>
+      <w:del><w:r><w:delText>gone</w:delText></w:r></w:del><w:ins><w:r><w:t> added</w:t></w:r></w:ins></w:p>
+      """
+
+      assert Undoc.convert!(docx(body)) == "**one phrase** plain added"
+    end
+
+    test "lists nest, and numbering resumes after a paragraph" do
+      item = fn num, level, text ->
+        ~s(<w:p><w:pPr><w:numPr><w:ilvl w:val="#{level}"/><w:numId w:val="#{num}"/></w:numPr></w:pPr>) <>
+          "<w:r><w:t>#{text}</w:t></w:r></w:p>"
+      end
+
+      numbering = """
+      <w:numbering xmlns:w="w"><w:abstractNum w:abstractNumId="7">
+      <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl>
+      <w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="7"/></w:num></w:numbering>
+      """
+
+      body =
+        item.(1, 0, "a") <>
+          item.(1, 1, "b") <>
+          item.(1, 0, "c") <> "<w:p><w:r><w:t>x</w:t></w:r></w:p>" <> item.(1, 0, "d")
+
+      assert Undoc.convert!(docx(body, [{"word/numbering.xml", numbering}])) ==
+               "1. a\n   * b\n2. c\n\nx\n\n3. d"
+    end
+
+    test "footnotes" do
+      notes =
+        ~s(<w:footnotes xmlns:w="w"><w:footnote w:id="2"><w:p><w:r><w:t>note</w:t></w:r></w:p></w:footnote></w:footnotes>)
+
+      body = ~s(<w:p><w:r><w:t>text</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>)
+
+      assert Undoc.convert!(docx(body, [{"word/footnotes.xml", notes}])) ==
+               "text[^2]\n\n[^2]: note"
+    end
+  end
+
+  test "xlsx dates, booleans, inline strings and prefixed elements" do
+    files = [
+      {"xl/workbook.xml",
+       ~s(<x:workbook xmlns:x="x" xmlns:r="r"><x:sheets><x:sheet name="S" r:id="r1"/></x:sheets></x:workbook>)},
+      {"xl/_rels/workbook.xml.rels",
+       ~s(<Relationships><Relationship Id="r1" Type="a/worksheet" Target="/xl/s.xml"/></Relationships>)},
+      {"xl/styles.xml",
+       ~s(<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy\\-mm"/><numFmt numFmtId="165" formatCode="0.0&quot;days&quot;"/></numFmts>) <>
+         ~s(<cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="22"/><xf numFmtId="165"/></cellXfs></styleSheet>)},
+      {"xl/s.xml",
+       ~s(<x:worksheet xmlns:x="x"><x:sheetData><x:row><x:c r="A1" t="inlineStr"><x:is><x:t>h</x:t></x:is></x:c></x:row>) <>
+         ~s(<x:row><x:c r="A2" s="1"><x:v>45658</x:v></x:c><x:c r="C2" s="2"><x:v>45658.75</x:v></x:c>) <>
+         ~s(<x:c r="D2" t="b"><x:v>1</x:v></x:c><x:c r="XFD2" s="3"><x:v>1.5</x:v></x:c></x:row></x:sheetData></x:worksheet>)}
+    ]
+
+    assert Undoc.convert!(zip(files)) ==
+             "## S\n\n| h |  |  |  |\n| --- | --- | --- | --- |\n| 2025-01-01 | 2025-01-01 18:00:00 | TRUE | 1.5 |"
+  end
+
+  describe "pdf" do
+    test "spaces, lines and paragraphs come from positions" do
+      content =
+        "BT /F1 10 Tf 14 TL 50 700 Td [(Hel) 20 (lo) -400 (world)] TJ T* (next \\(line\\)) Tj 0 -40 Td (par\\351) Tj ET"
+
+      font = "<< /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+      assert Undoc.convert!(pdf_page(content, font)) == "Hello world\nnext (line)\n\nparé"
+    end
+
+    test "a title drawn last goes first, and columns stay apart" do
+      at = fn x, y, text -> "BT /F1 10 Tf #{x} #{y} Td (#{text}) Tj ET\n" end
+
+      content =
+        at.(50, 700, "left one") <>
+          at.(50, 660, "left two") <>
+          at.(300, 700, "right one") <> at.(300, 660, "right two") <> at.(50, 750, "Title")
+
+      assert Undoc.convert!(pdf_page(content)) ==
+               "Title\n\nleft one\n\nleft two\n\nright one\n\nright two"
+    end
+
+    test "encrypted files and files without text are errors" do
+      assert {:error, %{reason: :encrypted}} = Undoc.convert(pdf([], "/Encrypt 9 0 R"))
+      assert {:error, %{reason: :no_text}} = Undoc.convert(pdf_page("0 0 m 9 9 l S"))
+    end
+
+    test "a page tree that loops ends" do
+      loop = pdf([{1, "<< /Type /Catalog /Pages 2 0 R >>"}, {2, "<< /Kids [2 0 R] >>"}])
+      assert {:error, %{reason: {:malformed, :no_pages}}} = Undoc.convert(loop)
+    end
+  end
+
+  test "csv" do
+    assert Undoc.convert!(~s(a;b\r\n"x;""1""\n2";y,z\r\n), format: :csv) ==
+             ~s(| a | b |\n| --- | --- |\n| x;"1" 2 | y,z |)
+
+    assert Undoc.convert!("", format: :csv) == ""
+  end
+
+  test "rss and atom" do
+    rss = """
+    <?xml version="1.0"?><rss xmlns:media="m"><channel><title>Blog</title><item><media:title>no</media:title>
+    <title>Post</title><pubDate>Mon</pubDate><description>&lt;b&gt;Hi&lt;/b&gt;</description></item></channel></rss>
+    """
+
+    assert Undoc.convert!(rss) == "# Blog\n\n## Post\n\nPublished on: Mon\n\n**Hi**"
+
+    atom =
+      ~s(<feed xmlns="http://www.w3.org/2005/Atom"><title>F</title><entry><title>E</title><content type="xhtml"><div><p>x</p></div></content></entry></feed>)
+
+    assert Undoc.convert!(atom) == "# F\n\n## E\n\nx"
+  end
+
+  test "text encodings" do
+    assert Undoc.convert!("caf\xE9") == "café"
+    assert Undoc.convert!("\uFEFFcafé") == "café"
+
+    assert Undoc.convert!(
+             <<0xFF, 0xFE>> <> :unicode.characters_to_binary("café", :utf8, {:utf16, :little})
+           ) == "café"
+  end
+
+  describe "untrusted input" do
+    test "zip entries are converted, nested archives and unknown files are left out" do
+      files = [
+        {"a.csv", "x,y"},
+        {"in.zip", zip([{"b.txt", "no"}])},
+        {"c.bin", <<0, 1, 255>>},
+        {"d.txt", "yes"}
+      ]
+
+      assert Undoc.convert!(zip(files)) ==
+               "## File: a.csv\n\n| x | y |\n| --- | --- |\n\n## File: d.txt\n\nyes"
+    end
+
+    test "zip bombs, honest or not, stop at the limit" do
+      bomb = zip([{"a.txt", String.duplicate("0", 5_000_000)}])
+      assert {:error, %{reason: :too_large}} = Undoc.convert(bomb, max_size: 1_000_000)
+
+      # The same archive claiming that its entry is 10 bytes long.
+      liar = :binary.replace(bomb, <<5_000_000::little-32>>, <<10::little-32>>, [:global])
+
+      assert_raise Undoc.Error, ~r/max_size/, fn ->
+        liar |> Undoc.Zip.open(1000) |> Undoc.Zip.read("a.txt")
+      end
+    end
+
+    test "a compressed pdf stream stops at the limit" do
+      data = :zlib.compress(String.duplicate(" ", 5_000_000))
+      page = pdf_page(data) |> String.replace("/Length", "/Filter /FlateDecode /Length")
+      assert {:error, %{reason: :too_large}} = Undoc.convert(page, max_size: 1_000_000)
+    end
+
+    test "entities are not expanded" do
+      body = "<w:p><w:r><w:t>&e;</w:t></w:r></w:p>"
+
+      xml =
+        ~s(<!DOCTYPE d [<!ENTITY e SYSTEM "file:///etc/passwd">]><d><w:body>#{body}</w:body></d>)
+
+      assert {:error, %{reason: {:malformed, _}}} =
+               Undoc.convert(zip([{"word/document.xml", xml}]))
+    end
+
+    test "damaged files return errors, never raise" do
+      :rand.seed(:exsss, {1, 2, 3})
+
+      for name <- ~w(test.docx test.xlsx test.epub test.pdf movie-theater-booking-2024.pdf) do
+        binary = File.read!(Path.join("test/fixtures", name))
+
+        for _ <- 1..20 do
+          at = :rand.uniform(byte_size(binary)) - 1
+          <<head::binary-size(^at), _, tail::binary>> = binary
+          assert {tag, _} = Undoc.convert(head <> <<:rand.uniform(255)>> <> tail)
+          assert tag in [:ok, :error]
+          assert {tag, _} = Undoc.convert(head)
+          assert tag in [:ok, :error]
+        end
+      end
+    end
+
+    test "missing and unsupported files" do
+      assert {:error, %{reason: :enoent} = error} = Undoc.convert_file("nope.pdf")
+      assert Exception.message(error) =~ "no such file"
+      assert {:error, %{reason: :unsupported_format}} = Undoc.convert(<<0, 1, 2, 255>>)
+    end
+  end
+end
