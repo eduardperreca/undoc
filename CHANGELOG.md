@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+
+- Persian in PDFs: the zero-width non-joiner inside words is kept, and digits and
+  letters are the Persian ones where the font names the Arabic ones.
+- Brackets in Hebrew, Arabic and Persian lines open and close the right way.
+- No stray spaces around numbers in those lines.
+
 ## 0.4.0
 
 - Tables in PDFs are found also when a title spans several columns above them.

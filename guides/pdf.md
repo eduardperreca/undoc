@@ -8,7 +8,7 @@ will work with your documents.
 ## Reading order
 
 Text is grouped in columns and read one column after the other, the way a person
-would. Lines of Hebrew and Arabic come out in reading order. Words split by a
+would. Lines of Hebrew, Arabic and Persian come out in reading order. Words split by a
 hyphen at the end of a line are joined, unless the document writes that word with
 the hyphen elsewhere.
 
