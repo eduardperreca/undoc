@@ -259,6 +259,29 @@ defmodule UndocTest do
                "# The title\n\n## A section\n\nBody text right below its title.\nAnd more of it."
     end
 
+    test "numbered bold lines are subtitles, other bold text isn't" do
+      bold = fn y, text -> "BT /F2 10 Tf 50 #{y} Td (#{text}) Tj ET\n" end
+
+      page =
+        pdf_page(
+          "BT /F1 16 Tf 50 740 Td (Title) Tj ET\n" <>
+            bold.(700, "2.1 Set up") <>
+            text(50, 687, "Body text that is long enough.") <>
+            bold.(650, "Total due") <>
+            bold.(610, "2.1 Set up 14") <> text(50, 570, "More body text.")
+        )
+
+      page =
+        String.replace(
+          page,
+          "/F1 4 0 R",
+          "/F1 4 0 R /F2 << /Subtype /Type1 /BaseFont /Helvetica-Bold >>"
+        )
+
+      assert Undoc.convert!(page) ==
+               "# Title\n\n## 2.1 Set up\n\nBody text that is long enough.\n\nTotal due\n\n2.1 Set up 14\n\nMore body text."
+    end
+
     test "encrypted files and files without text are errors" do
       assert {:error, %{reason: :encrypted}} = Undoc.convert(pdf([], "/Encrypt 9 0 R"))
       assert {:error, %{reason: :no_text}} = Undoc.convert(pdf_page("0 0 m 9 9 l S"))
