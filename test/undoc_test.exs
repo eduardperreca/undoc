@@ -227,6 +227,21 @@ defmodule UndocTest do
                "| Merged header | |\n| --- | --- |\n| wrapped text | b |\n| c | d |\n\nAfter"
     end
 
+    test "tables with lines can hold only marks" do
+      lines =
+        "50 700 300 60 re S 50 740 m 350 740 l S 50 720 m 350 720 l S 150 700 m 150 760 l S 250 700 m 250 760 l S\n"
+
+      content =
+        lines <>
+          for {row, y} <- [{~w(Tag A B), 745}, {~w(alter X -), 725}, {~w(go - X), 705}],
+              {cell, x} <- Enum.zip(row, [60, 160, 260]),
+              into: "",
+              do: text(x, y, cell)
+
+      assert Undoc.convert!(pdf_page(content)) ==
+               "| Tag | A | B |\n| --- | --- | --- |\n| alter | X | - |\n| go | - | X |"
+    end
+
     test "tables without lines come from columns that line up" do
       rows = [{"Item", "Qty", "Price"}, {"Pen", "", "1.50"}, {"Paper", "10", "4.00"}]
 

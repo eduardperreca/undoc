@@ -138,7 +138,7 @@ defmodule Undoc.Pdf.Table do
       |> Enum.flat_map(fn {_, cells} -> cells |> Map.new() |> split_row() end)
       |> Enum.map(fn cells -> Enum.map(columns, &Map.get(cells, &1, "")) end)
 
-    if length(rows) >= 2 and length(columns) >= 2 and filled?(rows) do
+    if length(rows) >= 2 and length(columns) >= 2 and filled?(rows) and telling?(rows, true) do
       {:ok,
        %{
          text: render(rows),
@@ -173,13 +173,19 @@ defmodule Undoc.Pdf.Table do
 
   defp number?(text), do: text =~ ~r/\A[-+−$€£]?\d[\d.,]*%?\z/u
 
-  # Labels of a diagram and the parts of a formula line up too, but leave most
-  # of the grid empty, or hold few words and figures.
+  # Labels of a diagram line up too, but leave most of the grid empty.
   defp filled?(rows) do
     cells = List.flatten(rows)
-    filled = Enum.reject(cells, &(&1 == ""))
+    Enum.count(cells, &(&1 != "")) * 2 > length(cells)
+  end
+
+  # The parts of a formula line up as well, but hold few words and figures.
+  # Lines around the cells are a better sign of a table, and its cells can be
+  # mostly marks: "X", "-".
+  defp telling?(rows, ruled?) do
+    filled = rows |> List.flatten() |> Enum.reject(&(&1 == ""))
     telling = Enum.count(filled, &(&1 =~ ~r/\p{L}{3}|\d{3}|\d[.,%]/u))
-    length(filled) * 2 > length(cells) and telling >= 2 and telling * 4 >= length(filled)
+    telling >= 2 and (ruled? or telling * 4 >= length(filled))
   end
 
   # Markdown takes the first row as the header. Where the real one is not part
@@ -372,7 +378,7 @@ defmodule Undoc.Pdf.Table do
   defp add_header(rows, above, columns) do
     above
     |> Enum.reverse()
-    |> Enum.take_while(fn line -> not Enum.any?(line, &(&1.text =~ ~r/[\d@]/)) end)
+    |> Enum.take_while(fn line -> not Enum.any?(line, &(&1.text =~ ~r/[\d@]|\A[-–—]\z/u)) end)
     |> Enum.take(@max_header)
     |> Enum.reverse()
     |> case do
@@ -461,7 +467,7 @@ defmodule Undoc.Pdf.Table do
 
     with true <- table?,
          rows = aligned_rows(lines, columns),
-         true <- filled?(rows) do
+         true <- filled?(rows) and telling?(rows, false) do
       {columns, rows}
     else
       _ -> nil
