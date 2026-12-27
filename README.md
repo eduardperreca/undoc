@@ -35,7 +35,7 @@ iex> IO.puts(markdown)
 
 ```elixir
 # mix.exs
-{:undoc, "~> 0.2"}
+{:undoc, "~> 0.3"}
 ```
 
 It needs Elixir 1.18 or later. [Floki](https://hex.pm/packages/floki) is the
@@ -124,7 +124,9 @@ Not here yet:
 - **Every title in a PDF.** They are told from the text by a larger font, or by
   bold and a number ("2.1 Setup"). A bold title without a number stays text.
 - **Scanned PDFs.** There is no OCR: you get `reason: :no_text`.
-- **PDFs with a password**, and CJK fonts that carry no Unicode map.
+- **PDFs that ask for a password.** Those that are encrypted but open without
+  one are read.
+- **CJK fonts that carry no Unicode map.**
 - `.xls`, Outlook `.msg`, audio, image captions, YouTube and other URLs.
 - Text encodings other than UTF-8, UTF-16 and Latin-1.
 

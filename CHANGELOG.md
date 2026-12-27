@@ -5,6 +5,12 @@
 - Titles in PDFs become headings. They are found from the size of the text, or
   from bold numbered lines such as "2.1 Setup".
 - Lines of different sizes no longer run together in one paragraph.
+- Encrypted PDFs that open without a password are read (RC4, AES-128, AES-256).
+- Hebrew and Arabic text in PDFs comes out in reading order, not reversed.
+- PDFs convert several times faster: a file of 492 pages went from 24 seconds to
+  about 3.
+- Text outside the visible area of a page, such as printers' notes, is left out.
+- LaTeX symbols and Type 3 fonts without a Unicode map come out right more often.
 - Fixed: in PDFs, `:max_size` applied to each compressed stream. It now limits
   the whole document, as the documentation says.
 
