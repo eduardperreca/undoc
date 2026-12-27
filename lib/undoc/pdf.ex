@@ -15,9 +15,10 @@ defmodule Undoc.Pdf do
 
   # One text per page. Blank pages stay, so that the numbers are right.
   def pages(binary, opts) do
-    objects = Parser.objects(binary, opts[:max_size])
+    budget = Parser.budget(opts[:max_size])
+    objects = Parser.objects(binary, budget)
     get = fn value -> resolve(value, objects, 0) end
-    decode = &Parser.decode(&1, opts[:max_size])
+    decode = &Parser.decode(&1, budget)
 
     streams =
       for {:stream, %{"Type" => {:name, "XRef"}} = dict, _} <- Map.values(objects), do: dict

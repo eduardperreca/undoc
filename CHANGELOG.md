@@ -5,6 +5,8 @@
 - Titles in PDFs become headings. They are found from the size of the text, or
   from bold numbered lines such as "2.1 Setup".
 - Lines of different sizes no longer run together in one paragraph.
+- Fixed: in PDFs, `:max_size` applied to each compressed stream. It now limits
+  the whole document, as the documentation says.
 
 ## 0.2.0
 

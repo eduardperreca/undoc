@@ -12,7 +12,7 @@ defmodule Undoc.Pdf.Parser do
   # Reads every object by scanning the file, without the cross-reference
   # table: this also opens files whose table is broken. Where an object is
   # defined twice the last one wins, which is how PDF updates work.
-  def objects(binary, max_size) do
+  def objects(binary, budget) do
     {objects, _end} =
       ~r/(?<![0-9])(\d{1,10})[\s\0]+\d{1,5}[\s\0]+obj/
       |> Regex.scan(binary, return: :index)
@@ -23,7 +23,7 @@ defmodule Undoc.Pdf.Parser do
         else
           number = binary |> binary_part(n_at, n_length) |> String.to_integer()
           {object, stop} = object(binary, at + length)
-          {objects |> Map.put(number, object) |> unpack(object, max_size), stop}
+          {objects |> Map.put(number, object) |> unpack(object, budget), stop}
         end
       end)
 
@@ -71,9 +71,9 @@ defmodule Undoc.Pdf.Parser do
   end
 
   # Object streams: many small objects compressed together.
-  defp unpack(objects, {:stream, %{"Type" => {:name, "ObjStm"}} = dict, _} = stream, max_size) do
+  defp unpack(objects, {:stream, %{"Type" => {:name, "ObjStm"}} = dict, _} = stream, budget) do
     with %{"N" => count, "First" => first} when is_integer(count) and is_integer(first) <- dict,
-         data when byte_size(data) >= first <- decode(stream, max_size) do
+         data when byte_size(data) >= first <- decode(stream, budget) do
       data
       |> binary_part(0, first)
       |> tokens()
@@ -90,19 +90,35 @@ defmodule Undoc.Pdf.Parser do
     end
   end
 
-  defp unpack(objects, _object, _max_size), do: objects
+  defp unpack(objects, _object, _budget), do: objects
+
+  # The bytes that all the streams of a document may still expand to. A stream
+  # counts each time it is read: forms that draw each other can repeat it
+  # millions of times.
+  def budget(max_size) do
+    budget = :counters.new(1, [])
+    :counters.put(budget, 1, max_size)
+    budget
+  end
 
   # The bytes of a stream after its filters, or "" for filters that hold images.
-  def decode({:stream, dict, data}, max_size) do
-    (dict["Filter"] || [])
-    |> List.wrap()
-    |> Enum.reduce(data, fn
-      {:name, name}, data when name in ["FlateDecode", "Fl"] -> Zip.inflate(data, max_size)
-      {:name, name}, data when name in ["ASCII85Decode", "A85"] -> ascii85(data)
-      {:name, name}, data when name in ["ASCIIHexDecode", "AHx"] -> data |> hex([]) |> elem(0)
-      _, _ -> ""
-    end)
+  def decode({:stream, dict, data}, budget) do
+    left = :counters.get(budget, 1)
+    data = dict["Filter"] |> List.wrap() |> Enum.reduce(data, &filter(&1, &2, left))
+    if byte_size(data) > left, do: raise(Undoc.Error, reason: :too_large)
+    :counters.sub(budget, 1, byte_size(data))
+    data
   end
+
+  defp filter({:name, name}, data, left) when name in ["FlateDecode", "Fl"],
+    do: Zip.inflate(data, left)
+
+  defp filter({:name, name}, data, _) when name in ["ASCII85Decode", "A85"], do: ascii85(data)
+
+  defp filter({:name, name}, data, _) when name in ["ASCIIHexDecode", "AHx"],
+    do: data |> hex([]) |> elem(0)
+
+  defp filter(_, _, _), do: ""
 
   defp ascii85(data), do: ascii85(data, [], [])
 
