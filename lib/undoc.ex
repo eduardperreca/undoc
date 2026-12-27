@@ -1,0 +1,152 @@
+defmodule Undoc do
+  @moduledoc """
+  Converts documents to Markdown, for LLM prompts, RAG pipelines and search.
+
+      {:ok, markdown} = Undoc.convert_file("report.docx")
+      {:ok, markdown} = Undoc.convert(upload_binary)
+
+  The formats are `t:format/0`. Everything runs in the BEAM: there is no
+  Python, no NIF and no external program.
+
+  ## Options
+
+    * `:format` - skip detection and use this format.
+    * `:max_size` - the most bytes a compressed file may expand to, 256 MiB by
+      default. Files over the limit return an error with reason `:too_large`.
+  """
+
+  alias Undoc.{Csv, Docx, Epub, Feed, Html, Notebook, Pdf, Pptx, Text, Xlsx, Zip}
+
+  @type format ::
+          :pdf | :docx | :pptx | :xlsx | :epub | :html | :feed | :csv | :ipynb | :zip | :text
+
+  @type option :: {:format, format} | {:max_size, pos_integer}
+
+  @max_size 256 * 1024 * 1024
+  @converters %{
+    pdf: Pdf,
+    docx: Docx,
+    pptx: Pptx,
+    xlsx: Xlsx,
+    epub: Epub,
+    html: Html,
+    feed: Feed,
+    csv: Csv,
+    ipynb: Notebook,
+    text: Text
+  }
+
+  @doc """
+  Reads the file at `path` and converts it.
+  """
+  @spec convert_file(Path.t(), [option]) :: {:ok, String.t()} | {:error, Undoc.Error.t()}
+  def convert_file(path, opts \\ []) do
+    case File.read(path) do
+      {:ok, binary} -> convert_named(binary, path, opts)
+      {:error, reason} -> {:error, %Undoc.Error{reason: reason}}
+    end
+  end
+
+  @doc """
+  Converts a document held in memory.
+
+  The format is detected from the content. CSV can't be told from plain text
+  that way, so pass `format: :csv`.
+  """
+  @spec convert(binary, [option]) :: {:ok, String.t()} | {:error, Undoc.Error.t()}
+  def convert(binary, opts \\ []) when is_binary(binary), do: convert_named(binary, "", opts)
+
+  @doc "Like `convert_file/2`, but returns the Markdown or raises `Undoc.Error`."
+  @spec convert_file!(Path.t(), [option]) :: String.t()
+  def convert_file!(path, opts \\ []), do: path |> convert_file(opts) |> bang()
+
+  @doc "Like `convert/2`, but returns the Markdown or raises `Undoc.Error`."
+  @spec convert!(binary, [option]) :: String.t()
+  def convert!(binary, opts \\ []), do: binary |> convert(opts) |> bang()
+
+  defp bang({:ok, markdown}), do: markdown
+  defp bang({:error, error}), do: raise(error)
+
+  # Documents are untrusted input. A converter that trips over a malformed one
+  # returns an error instead of taking the caller down.
+  defp convert_named(binary, name, opts) do
+    opts = Keyword.validate!(opts, [:format, max_size: @max_size])
+
+    try do
+      format = opts[:format] || detect(binary, name, opts)
+      {:ok, binary |> run(format, opts) |> String.trim()}
+    rescue
+      error in Undoc.Error -> {:error, error}
+      error -> {:error, %Undoc.Error{reason: {:malformed, error}}}
+    catch
+      _kind, reason -> {:error, %Undoc.Error{reason: {:malformed, reason}}}
+    end
+  end
+
+  defp run(binary, :zip, opts) do
+    zip = Zip.open(binary, opts[:max_size])
+
+    zip
+    |> Zip.names()
+    |> Enum.reject(&(String.ends_with?(&1, "/") or String.starts_with?(&1, "__MACOSX/")))
+    |> Enum.map(&convert_entry(zip, &1, opts))
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join("\n\n")
+  end
+
+  defp run(binary, format, opts) do
+    case @converters do
+      %{^format => module} -> module.convert(binary, opts)
+      _ -> raise Undoc.Error, reason: :unsupported_format
+    end
+  end
+
+  # Files that can't be converted are left out, like MarkItDown does. Archives
+  # inside archives are too: recursing into them is how zip bombs multiply.
+  defp convert_entry(zip, name, opts) do
+    binary = Zip.read!(zip, name)
+
+    with format when format != :zip <- detect(binary, name, opts),
+         {:ok, markdown} <- convert_named(binary, name, Keyword.put(opts, :format, format)) do
+      "## File: #{name}\n\n#{markdown}"
+    else
+      _ -> ""
+    end
+  rescue
+    Undoc.Error -> ""
+  end
+
+  defp detect("%PDF-" <> _, _name, _opts), do: :pdf
+
+  defp detect("PK" <> _ = binary, _name, opts) do
+    names = binary |> Zip.open(opts[:max_size]) |> Zip.names()
+
+    cond do
+      "word/document.xml" in names -> :docx
+      "ppt/presentation.xml" in names -> :pptx
+      "xl/workbook.xml" in names -> :xlsx
+      "META-INF/container.xml" in names -> :epub
+      true -> :zip
+    end
+  end
+
+  defp detect(binary, name, _opts) do
+    case name |> Path.extname() |> String.downcase() do
+      ext when ext in ~w(.html .htm .xhtml) -> :html
+      ext when ext in ~w(.csv .tsv) -> :csv
+      ".ipynb" -> :ipynb
+      _ -> binary |> Text.decode() |> sniff()
+    end
+  end
+
+  defp sniff(text) do
+    start = text |> String.slice(0, 1000) |> String.trim_leading()
+
+    cond do
+      start =~ ~r/\A<(!doctype html|html)\b/i -> :html
+      start =~ ~r/\A(<\?xml.*?\?>)?\s*(<!--.*?-->\s*)*<(rss|feed)\b/s -> :feed
+      start =~ ~r/\A{.*"(cells|nbformat)"\s*:/s -> :ipynb
+      true -> :text
+    end
+  end
+end
