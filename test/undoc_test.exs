@@ -1,5 +1,6 @@
 defmodule UndocTest do
   use ExUnit.Case, async: true
+  doctest Undoc
 
   alias Undoc.Pdf.{Bidi, Cff}
 

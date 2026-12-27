@@ -2,11 +2,28 @@ defmodule Undoc do
   @moduledoc """
   Converts documents to Markdown, for LLM prompts, RAG pipelines and search.
 
+  It reads PDF, Word, PowerPoint, Excel, EPUB, HTML and more, and keeps headings,
+  lists and tables. Everything runs in the BEAM: there is no Python, no NIF and
+  no external program.
+
       {:ok, markdown} = Undoc.convert_file("report.docx")
       {:ok, markdown} = Undoc.convert(upload_binary)
 
-  The formats are `t:format/0`. Everything runs in the BEAM: there is no
-  Python, no NIF and no external program.
+  New here? Start with [Getting started](getting_started.md).
+
+  ## Public API
+
+    * `convert_file/2` - convert a file on disk
+    * `convert/2` - convert a document held in memory
+    * `convert_pages/2` - the same, one item per page or slide
+    * `convert_file!/2` and `convert!/2` - return the Markdown or raise
+    * `Undoc.Error` - why a conversion failed
+    * `Undoc.Arcana` - file parser for the Arcana RAG library
+
+  ## Example
+
+      iex> Undoc.convert!("name,qty\\npen,2", format: :csv)
+      "| name | qty |\\n| --- | --- |\\n| pen | 2 |"
 
   ## Options
 
@@ -17,9 +34,14 @@ defmodule Undoc do
 
   alias Undoc.{Csv, Docx, Epub, Feed, Html, Notebook, Pdf, Pptx, Text, Xlsx, Zip}
 
+  @typedoc """
+  The format of a document. `:feed` is RSS or Atom, `:csv` includes TSV, `:ipynb`
+  is a Jupyter notebook, and `:text` is plain text, JSON or XML, kept as it is.
+  """
   @type format ::
           :pdf | :docx | :pptx | :xlsx | :epub | :html | :feed | :csv | :ipynb | :zip | :text
 
+  @typedoc "See the options in the module documentation."
   @type option :: {:format, format} | {:max_size, pos_integer}
 
   @max_size 256 * 1024 * 1024
@@ -38,6 +60,15 @@ defmodule Undoc do
 
   @doc """
   Reads the file at `path` and converts it.
+
+  The format is detected from the content, and from the extension for those that
+  look like plain text, such as CSV.
+
+      Undoc.convert_file("report.pdf")
+      #=> {:ok, "# Report\\n\\n..."}
+
+      Undoc.convert_file("missing.pdf")
+      #=> {:error, %Undoc.Error{reason: :enoent}}
   """
   @spec convert_file(Path.t(), [option]) :: {:ok, String.t()} | {:error, Undoc.Error.t()}
   def convert_file(path, opts \\ []) do
@@ -62,6 +93,9 @@ defmodule Undoc do
 
   The list has one item per PDF page or PowerPoint slide, blank ones included.
   Other formats have no pages and give a single item.
+
+      {:ok, pages} = Undoc.convert_pages(binary)
+      for {text, number} <- Enum.with_index(pages, 1), do: {number, text}
   """
   @spec convert_pages(binary, [option]) :: {:ok, [String.t()]} | {:error, Undoc.Error.t()}
   def convert_pages(binary, opts \\ []) when is_binary(binary) do
