@@ -46,6 +46,7 @@ only dependency.
 Undoc.convert_file("report.pdf")           # {:ok, markdown} | {:error, %Undoc.Error{}}
 Undoc.convert(binary)                      # detects the format from the content
 Undoc.convert(binary, format: :csv)        # CSV looks like plain text, so say so
+Undoc.convert_pages(binary)                # {:ok, ["page 1", "page 2", ...]}
 Undoc.convert_file!("report.pdf")          # returns the Markdown or raises
 ```
 

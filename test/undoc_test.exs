@@ -216,6 +216,26 @@ defmodule UndocTest do
     end
   end
 
+  test "pages" do
+    kids = fn content ->
+      pdf([
+        {1, "<< /Type /Catalog /Pages 2 0 R >>"},
+        {2, "<< /Kids [3 0 R 6 0 R 3 0 R] /Resources << /Font << /F1 4 0 R >> >> >>"},
+        {3, "<< /Type /Page /Contents 5 0 R >>"},
+        {4, "<< /Subtype /Type1 /BaseFont /Helvetica >>"},
+        {5, "<< /Length #{byte_size(content)} >>\nstream\n#{content}\nendstream"},
+        {6, "<< /Type /Page >>"}
+      ])
+    end
+
+    assert Undoc.convert_pages(kids.("BT /F1 9 Tf (hi) Tj ET")) == {:ok, ["hi", "", "hi"]}
+
+    slides = File.read!("test/fixtures/test.pptx")
+    assert {:ok, [_, "<!-- Slide number: 2 -->" <> _, _, _, _, _]} = Undoc.convert_pages(slides)
+    assert Undoc.convert_pages("text") == {:ok, ["text"]}
+    assert {:error, %{reason: :no_text}} = Undoc.convert_pages(kids.(""))
+  end
+
   test "csv" do
     assert Undoc.convert!(~s(a;b\r\n"x;""1""\n2";y,z\r\n), format: :csv) ==
              ~s(| a | b |\n| --- | --- |\n| x;"1" 2 | y,z |)

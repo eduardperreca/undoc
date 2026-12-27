@@ -10,6 +10,11 @@ defmodule Undoc.Pdf do
   @max_form_depth 8
 
   def convert(binary, opts) do
+    binary |> pages(opts) |> Enum.reject(&(&1 == "")) |> Enum.join("\n\n")
+  end
+
+  # One text per page. Blank pages stay, so that the numbers are right.
+  def pages(binary, opts) do
     objects = Parser.objects(binary, opts[:max_size])
     get = fn value -> resolve(value, objects, 0) end
     decode = &Parser.decode(&1, opts[:max_size])
@@ -20,7 +25,7 @@ defmodule Undoc.Pdf do
     trailers = Parser.trailers(binary) ++ streams
     if Enum.any?(trailers, & &1["Encrypt"]), do: raise(Undoc.Error, reason: :encrypted)
 
-    pages = objects |> root(trailers, get) |> pages(get)
+    pages = objects |> root(trailers, get) |> page_dicts(get)
     if pages == [], do: raise(Undoc.Error, reason: {:malformed, :no_pages})
 
     context = %{get: get, decode: decode}
@@ -32,10 +37,8 @@ defmodule Undoc.Pdf do
         {runs |> Enum.reverse() |> layout(), fonts}
       end)
 
-    case texts |> Enum.reject(&(&1 == "")) |> Enum.join("\n\n") do
-      "" -> raise Undoc.Error, reason: :no_text
-      text -> text
-    end
+    if Enum.all?(texts, &(&1 == "")), do: raise(Undoc.Error, reason: :no_text)
+    texts
   end
 
   defp resolve({:ref, number}, objects, depth) when depth < 32,
@@ -54,7 +57,7 @@ defmodule Undoc.Pdf do
       Enum.find(Map.values(objects), &match?(%{"Type" => {:name, "Catalog"}}, &1)) || %{}
   end
 
-  defp pages(root, get), do: page_tree(root["Pages"], %{}, get, [])
+  defp page_dicts(root, get), do: page_tree(root["Pages"], %{}, get, [])
 
   # `seen` holds the ancestors, so a tree that loops ends.
   defp page_tree(ref, inherited, get, seen) do

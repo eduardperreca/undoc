@@ -6,7 +6,10 @@ defmodule Undoc.Pptx do
 
   @presentation "ppt/presentation.xml"
 
-  def convert(binary, opts) do
+  def convert(binary, opts), do: binary |> pages(opts) |> Enum.join("\n\n")
+
+  # One text per slide.
+  def pages(binary, opts) do
     zip = Zip.open(binary, opts[:max_size])
     rels = Package.rels(zip, @presentation)
 
@@ -16,7 +19,7 @@ defmodule Undoc.Pptx do
     |> children("sldId")
     |> Enum.map(&elem(rels[attr(&1, "r:id")], 1))
     |> Enum.with_index(1)
-    |> Enum.map_join("\n\n", fn {path, number} ->
+    |> Enum.map(fn {path, number} ->
       "<!-- Slide number: #{number} -->\n" <> slide(zip, path)
     end)
   end

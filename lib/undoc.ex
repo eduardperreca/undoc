@@ -56,6 +56,21 @@ defmodule Undoc do
   @spec convert(binary, [option]) :: {:ok, String.t()} | {:error, Undoc.Error.t()}
   def convert(binary, opts \\ []) when is_binary(binary), do: convert_named(binary, "", opts)
 
+  @doc """
+  Converts a document held in memory page by page, to cite the page a passage
+  comes from.
+
+  The list has one item per PDF page or PowerPoint slide, blank ones included.
+  Other formats have no pages and give a single item.
+  """
+  @spec convert_pages(binary, [option]) :: {:ok, [String.t()]} | {:error, Undoc.Error.t()}
+  def convert_pages(binary, opts \\ []) when is_binary(binary) do
+    attempt(binary, "", opts, fn format, opts ->
+      pages = if format in [:pdf, :pptx], do: @converters[format].pages(binary, opts)
+      Enum.map(pages || [run(binary, format, opts)], &String.trim/1)
+    end)
+  end
+
   @doc "Like `convert_file/2`, but returns the Markdown or raises `Undoc.Error`."
   @spec convert_file!(Path.t(), [option]) :: String.t()
   def convert_file!(path, opts \\ []), do: path |> convert_file(opts) |> bang()
@@ -70,11 +85,17 @@ defmodule Undoc do
   # Documents are untrusted input. A converter that trips over a malformed one
   # returns an error instead of taking the caller down.
   defp convert_named(binary, name, opts) do
+    attempt(binary, name, opts, fn format, opts ->
+      binary |> run(format, opts) |> String.trim()
+    end)
+  end
+
+  defp attempt(binary, name, opts, convert) do
     opts = Keyword.validate!(opts, [:format, max_size: @max_size])
 
     try do
       format = opts[:format] || detect(binary, name, opts)
-      {:ok, binary |> run(format, opts) |> String.trim()}
+      {:ok, convert.(format, opts)}
     rescue
       error in Undoc.Error -> {:error, error}
       error -> {:error, %Undoc.Error{reason: {:malformed, error}}}
