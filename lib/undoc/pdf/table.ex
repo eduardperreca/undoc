@@ -173,10 +173,21 @@ defmodule Undoc.Pdf.Table do
 
   defp number?(text), do: text =~ ~r/\A[-+−$€£]?\d[\d.,]*%?\z/u
 
-  # Labels of a diagram line up too, but leave most of the grid empty.
+  # Labels of a diagram and the parts of a formula line up too, but leave most
+  # of the grid empty, or hold few words and figures.
   defp filled?(rows) do
     cells = List.flatten(rows)
-    Enum.count(cells, &(&1 != "")) * 2 > length(cells)
+    filled = Enum.reject(cells, &(&1 == ""))
+    telling = Enum.count(filled, &(&1 =~ ~r/\p{L}{3}|\d{3}|\d[.,%]/u))
+    length(filled) * 2 > length(cells) and telling >= 2 and telling * 4 >= length(filled)
+  end
+
+  # Markdown takes the first row as the header. Where the real one is not part
+  # of the table, an empty one keeps the figures of the first row out of it.
+  defp with_header([first | _] = rows) do
+    filled = Enum.reject(first, &(&1 == ""))
+    figures = Enum.count(filled, &(&1 =~ ~r/\A\D{0,2}\d[\d.,]*\D{0,2}\z/u))
+    if figures * 2 > length(filled), do: [Enum.map(first, fn _ -> "" end) | rows], else: rows
   end
 
   # The first column of a Hebrew or Arabic table is the one on the right.
@@ -224,7 +235,7 @@ defmodule Undoc.Pdf.Table do
       |> lines()
       |> Enum.map(&cells/1)
       |> candidates()
-      |> Enum.flat_map(&aligned_table/1)
+      |> Enum.flat_map(&trimmed_table/1)
 
     used = for {_, cells} <- tables, cell <- cells, run <- cell.runs, into: MapSet.new(), do: run
 
@@ -323,6 +334,22 @@ defmodule Undoc.Pdf.Table do
 
   defp near?([above | _], [below | _]), do: above.y - below.y < max(above.size, below.size) * 3.5
 
+  # A title over several columns, or a note below, joins columns that the rest
+  # keeps apart. Those lines are left out as text, as few as possible.
+  @trims for(top <- 0..6, bottom <- 0..2, do: {top, bottom}) |> Enum.sort_by(&Tuple.sum/1)
+
+  defp trimmed_table(lines) do
+    count = length(lines)
+
+    Enum.find_value(@trims, [], fn {top, bottom} = trim ->
+      rows = count - top - bottom
+      # Two rows that line up only without their neighbours are a coincidence.
+      least = if trim == {0, 0}, do: 2, else: 3
+      table = if rows >= least, do: lines |> Enum.slice(top, rows) |> aligned_table(), else: []
+      if table != [], do: table
+    end)
+  end
+
   defp aligned_table(lines) do
     cells = List.flatten(lines)
     columns = columns(cells)
@@ -371,7 +398,7 @@ defmodule Undoc.Pdf.Table do
 
   defp aligned_block(rows, cells) do
     %{
-      text: render(rows),
+      text: rows |> with_header() |> render(),
       at: cells |> Enum.flat_map(& &1.runs) |> first_at(),
       angle: @upright,
       left: cells |> Enum.map(& &1.left) |> Enum.min(),
