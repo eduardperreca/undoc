@@ -174,7 +174,14 @@ defmodule Undoc.Pdf.Font do
       {:name, "Type0"} ->
         descendant = dict["DescendantFonts"] |> get.() |> List.wrap() |> List.first() |> get.()
         widths = descendant["W"] |> get.() |> cid_widths(get, %{})
-        %{bytes: 2, chars: cmap, widths: widths, default: get.(descendant["DW"]) || 1000}
+
+        %{
+          bytes: 2,
+          chars: cmap,
+          widths: widths,
+          default: get.(descendant["DW"]) || 1000,
+          bold?: bold?(dict["BaseFont"])
+        }
 
       subtype ->
         chars = Map.merge(encoding(get.(dict["Encoding"]), get), cmap)
@@ -182,9 +189,21 @@ defmodule Undoc.Pdf.Font do
         # A Type 3 font has its own scale, usually far from a thousandth.
         scale = if subtype == {:name, "Type3"}, do: type3_scale(dict, get), else: 1
         widths = Map.new(widths, fn {code, width} -> {code, width * scale} end)
-        %{bytes: 1, chars: chars, widths: widths, default: default}
+
+        %{
+          bytes: 1,
+          chars: chars,
+          widths: widths,
+          default: default,
+          bold?: bold?(dict["BaseFont"])
+        }
     end
   end
+
+  # "Medi" is how the Times clone of LaTeX papers calls its bold, "CMBX" is
+  # Computer Modern's.
+  defp bold?({:name, name}), do: name =~ ~r/bold|black|heavy|medi\b|medi[A-Z]|cmbx/i
+  defp bold?(_), do: false
 
   def glyphs(font, bytes) do
     size = font.bytes * 8

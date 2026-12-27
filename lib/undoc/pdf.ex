@@ -285,6 +285,7 @@ defmodule Undoc.Pdf do
       y: y * ux - x * uy,
       width: ink * unit,
       size: max(height, 0.1),
+      bold?: state.font.bold?,
       angle: {round(ux * 10), round(uy * 10)}
     }
 
@@ -335,7 +336,10 @@ defmodule Undoc.Pdf do
     end)
     |> elem(0)
     |> Map.new()
-    |> Map.put(:body, body)
+    |> then(fn levels ->
+      deepest = levels |> Map.values() |> Enum.max(fn -> 0 end)
+      Map.merge(levels, %{body: body, bold: min(deepest + 1, @max_level)})
+    end)
   end
 
   # Tables have no sizes. Three lines or more are an address or a paragraph.
@@ -346,6 +350,21 @@ defmodule Undoc.Pdf do
 
   defp heading?(_block, _body), do: false
 
+  # Subtitles are often just bold. A lone bold line may also be a label or a
+  # sentence, so only numbered ones count: "3.2 Attention", "A.1. Setup". One
+  # that ends in a number is a line of the table of contents.
+  @numbered ~r/\A\s*(\d{1,2}|[A-Z])(\.\d{1,2}){0,3}\.?\s+\p{Lu}[^\n]*\p{L}{2}[^\n]*[^.:;,\n]\s*\z/u
+
+  defp subheading?(%{bold?: true, text: text, sizes: sizes, angle: {10, 0}}, body) do
+    most_common(sizes) >= body and String.length(text) <= @max_heading and
+      text =~ @numbered and not (text =~ ~r/\s\d+\s*\z/)
+  end
+
+  defp subheading?(_block, _body), do: false
+
+  defp heading(text, level),
+    do: String.duplicate("#", level) <> " " <> (text |> String.split() |> Enum.join(" "))
+
   defp sizes(runs), do: Enum.frequencies_by(runs, &rounded(&1.size))
   defp add_sizes(a, b), do: Map.merge(a, b, fn _size, m, n -> m + n end)
 
@@ -354,11 +373,10 @@ defmodule Undoc.Pdf do
   defp page_text(blocks, levels) do
     blocks
     |> Enum.map_join("\n\n", fn block ->
-      if heading?(block, levels[:body]) do
-        level = levels[most_common(block.sizes)]
-        String.duplicate("#", level) <> " " <> (block.text |> String.split() |> Enum.join(" "))
-      else
-        block.text
+      cond do
+        heading?(block, levels.body) -> heading(block.text, levels[most_common(block.sizes)])
+        subheading?(block, levels.body) -> heading(block.text, levels.bold)
+        true -> block.text
       end
     end)
     |> String.replace(~r/[ \t\x{A0}]+/u, " ")
@@ -372,6 +390,7 @@ defmodule Undoc.Pdf do
     {blocks, _last} =
       Enum.reduce(runs, {[], nil}, fn run, {blocks, last} ->
         gap = if last, do: gap(last, run), else: :block
+        gap = if gap == "\n" and restyled?(hd(blocks), run), do: :block, else: gap
 
         blocks =
           case {gap, blocks} do
@@ -388,11 +407,19 @@ defmodule Undoc.Pdf do
         do: %{block | text: text}
   end
 
+  # Whether a new line looks different from the ones above: a title right above
+  # its text, or above a smaller title.
+  defp restyled?(block, run) do
+    size = most_common(block.sizes)
+    (block.bold? and not run.bold?) or max(size, run.size) > min(size, run.size) * 1.05
+  end
+
   defp grow(nil, _gap, run) do
     %{
       text: run.text,
       at: run.at,
       sizes: %{rounded(run.size) => 1},
+      bold?: run.bold?,
       angle: run.angle,
       left: run.x,
       right: run.x + run.width,
@@ -405,6 +432,7 @@ defmodule Undoc.Pdf do
     %{
       block
       | text: [block.text, gap, run.text],
+        bold?: block.bold? and (run.bold? or String.trim(run.text) == ""),
         sizes: Map.update(block.sizes, rounded(run.size), 1, &(&1 + 1)),
         left: min(block.left, run.x),
         right: max(block.right, run.x + run.width),
@@ -469,8 +497,6 @@ defmodule Undoc.Pdf do
       # From a superscript to a subscript, or the other way.
       drop < size * 1.1 and abs(space) < size * 0.3 -> ""
       drop > size * 1.7 or run.y > last.y + size -> :block
-      # A title right above its text.
-      max(last.size, run.size) > min(last.size, run.size) * @heading_ratio -> :block
       true -> "\n"
     end
   end
