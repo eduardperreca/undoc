@@ -13,10 +13,10 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 
 ## 0.5: images
 
-- [ ] `:images` option: a function that gets each image and answers its text, for
+- [x] `:images` option: a function that gets each image and answers its text, for
       OCR or a model that describes pictures
-- [ ] The same function for scanned pages, which have no text today
-- [ ] Images of Word, PowerPoint and EPUB files too
+- [x] The same function for scanned pages, which have no text today
+- [x] Images of Word, PowerPoint and EPUB files too
 
 ## 0.6: more formats
 

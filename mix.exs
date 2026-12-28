@@ -28,6 +28,7 @@ defmodule Undoc.MixProject do
           "guides/phoenix_uploads.md",
           "guides/rag.md",
           "guides/pdf.md",
+          "guides/images.md",
           "guides/untrusted_files.md",
           "CHANGELOG.md"
         ],

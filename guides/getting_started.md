@@ -75,3 +75,4 @@ undoc report.docx > report.md
 - [Uploads in Phoenix](phoenix_uploads.md)
 - [Documents for RAG](rag.md)
 - [What to expect from PDFs](pdf.md)
+- [Images and scans](images.md)

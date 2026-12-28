@@ -38,7 +38,7 @@ as lines of text.
 
 | Reason | Meaning |
 | --- | --- |
-| `:no_text` | The pages are pictures, usually a scan. There is no OCR |
+| `:no_text` | The pages are pictures, usually a scan. There is no OCR, but [you can add one](images.md) |
 | `:encrypted` | It asks for a password. Files that are encrypted but open without one are read |
 | `{:malformed, term}` | The file is damaged |
 
