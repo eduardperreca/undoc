@@ -3,7 +3,7 @@ defmodule Undoc.Docx do
   # Turns WordprocessingML into HTML nodes and renders those.
 
   import Undoc.Xml, only: [attr: 2, children: 2, child: 2, find: 2, text_of: 1]
-  alias Undoc.{Html, Math, Package, Zip}
+  alias Undoc.{Html, Images, Math, Package, Zip}
 
   @document "word/document.xml"
   # Properties, field codes and deleted text (tracked changes).
@@ -13,6 +13,8 @@ defmodule Undoc.Docx do
     zip = Zip.open(binary, opts[:max_size])
 
     context = %{
+      zip: zip,
+      images: opts[:images],
       rels: Package.rels(zip, @document),
       styles: styles(Package.xml(zip, "word/styles.xml")),
       ordered: ordered(Package.xml(zip, "word/numbering.xml"))
@@ -20,6 +22,8 @@ defmodule Undoc.Docx do
 
     body = zip |> Package.xml(@document) |> child("body")
     markdown = body |> nodes(context) |> Html.render()
+    # Notes have relationships of their own, which are not read.
+    context = %{context | images: nil}
 
     notes =
       for {file, tag, mark} <- [{"footnotes", "footnote", ""}, {"endnotes", "endnote", "e"}],
@@ -113,10 +117,11 @@ defmodule Undoc.Docx do
 
     images =
       for blip <- find(drawing, "blip"), {_, path} <- [context.rels[attr(blip, "r:embed")]] do
-        {"img", [{"src", Path.basename(path)}, {"alt", alt || ""}], []}
+        text = Images.text(context.images, path, fn -> Zip.read(context.zip, path) end)
+        [{"img", [{"src", Path.basename(path)}, {"alt", alt || ""}], []} | Html.answer(text)]
       end
 
-    images ++ Enum.flat_map(find(drawing, "txbxContent"), &nodes(&1, context))
+    Enum.concat(images) ++ Enum.flat_map(find(drawing, "txbxContent"), &nodes(&1, context))
   end
 
   # Anything else (sdt, ins, smartTag, AlternateContent...) is a wrapper.
