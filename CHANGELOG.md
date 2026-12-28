@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- An `:images` option: a function that gets each image of a PDF, Word, PowerPoint or
+  EPUB file and answers its text, for OCR or a model that describes pictures. It
+  reads scanned PDFs too. See the new guide, Images and scans.
+- `Undoc.Error` has a new reason, `{:images, term}`, for when that function fails.
+
 ## 0.4.1
 
 - Persian in PDFs: the zero-width non-joiner inside words is kept, and digits and

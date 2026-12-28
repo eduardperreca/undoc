@@ -12,7 +12,7 @@ about it, and what is left to you.
 - **Archives inside archives are skipped.** They are how zip bombs multiply.
 - **XML entities are refused**, so a file can't use them to read your disk or to
   expand without end.
-- **Nothing is fetched.** Links and images in a document are never opened.
+- **Nothing is fetched.** Links to pages and images are never opened.
 - **Damaged files are errors.** `Undoc.convert/2` returns
   `{:error, %Undoc.Error{}}` instead of taking your process down.
 
@@ -30,6 +30,11 @@ Undoc.convert(binary, max_size: 50_000_000)
 
 **Concurrency.** Put conversions in a queue with a limit, such as an Oban queue,
 instead of starting one for each request.
+
+**Images.** An [`:images`](images.md) function gets the bytes that are in the
+document, within `:max_size` but not checked any further. A document can hold
+thousands of images, and a small one can open to a huge picture: count the calls,
+and set limits in the program that reads them.
 
 **The output.** The Markdown contains what the author wrote. Sanitize it before
 you show it as HTML, and treat it as data in a prompt.
