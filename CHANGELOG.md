@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - An `:images` option: a function that gets each image of a PDF, Word, PowerPoint or
   EPUB file and answers its text, for OCR or a model that describes pictures. It

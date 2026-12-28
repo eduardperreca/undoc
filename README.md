@@ -35,7 +35,7 @@ iex> IO.puts(markdown)
 
 ```elixir
 # mix.exs
-{:undoc, "~> 0.4"}
+{:undoc, "~> 0.5"}
 ```
 
 It needs Elixir 1.18 or later. [Floki](https://hex.pm/packages/floki) is the

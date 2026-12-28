@@ -11,7 +11,7 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 - [x] Symbols of LaTeX files with compact (CFF) fonts
 - [x] Titles over many columns named for all of them, not only the nearest
 
-## 0.5: images
+## 0.5: images (done)
 
 - [x] `:images` option: a function that gets each image and answers its text, for
       OCR or a model that describes pictures
