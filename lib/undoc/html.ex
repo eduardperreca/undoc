@@ -3,6 +3,9 @@ defmodule Undoc.Html do
   # HTML to Markdown. DOCX and feeds come through here too: they build the same
   # `{tag, attrs, children}` nodes and call `render/1`. A `{:raw, markdown}`
   # node is copied without escaping.
+  #
+  # EPUB passes `:image_text`, a function that gives the text of an image from its
+  # address.
 
   import Undoc.Xml, only: [attr: 2]
 
@@ -10,8 +13,10 @@ defmodule Undoc.Html do
   @blocks ~w(address article aside body details dd div dl dt fieldset figcaption figure footer
              form header html main nav section summary p)
 
-  def convert(html, _opts) do
+  def convert(html, opts) do
     {:ok, document} = html |> Undoc.Text.decode() |> Floki.parse_document()
+    fun = opts[:image_text]
+    document = if fun, do: answers(document, fun), else: document
 
     case Floki.find(document, "body") do
       [{_, _, nodes} | _] -> render(nodes)
@@ -21,6 +26,19 @@ defmodule Undoc.Html do
 
   def render(nodes) do
     nodes |> inner(false) |> String.replace(~r/[ \t]+$/m, "") |> String.trim()
+  end
+
+  # The text of an image, to go after it.
+  def answer(""), do: []
+  def answer(text), do: [{:raw, block(text)}]
+
+  defp answers(nodes, fun) do
+    Enum.flat_map(nodes, fn
+      {tag, _, _} = skipped when tag in @skip -> [skipped]
+      {"img", attrs, _} = img -> [img | answer(fun.(attr(attrs, "src") || ""))]
+      {tag, attrs, nodes} when is_list(nodes) -> [{tag, attrs, answers(nodes, fun)}]
+      other -> [other]
+    end)
   end
 
   defp inner(nodes, pre?), do: nodes |> Enum.map(&node(&1, pre?)) |> join()

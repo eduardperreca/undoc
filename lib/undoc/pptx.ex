@@ -2,7 +2,7 @@ defmodule Undoc.Pptx do
   @moduledoc false
 
   import Undoc.Xml, only: [attr: 2, children: 2, child: 2, find: 2, text_of: 1]
-  alias Undoc.{Package, Table, Zip}
+  alias Undoc.{Images, Package, Table, Zip}
 
   @presentation "ppt/presentation.xml"
 
@@ -20,18 +20,18 @@ defmodule Undoc.Pptx do
     |> Enum.map(&elem(rels[attr(&1, "r:id")], 1))
     |> Enum.with_index(1)
     |> Enum.map(fn {path, number} ->
-      "<!-- Slide number: #{number} -->\n" <> slide(zip, path)
+      "<!-- Slide number: #{number} -->\n" <> slide(zip, path, opts[:images])
     end)
   end
 
-  defp slide(zip, path) do
+  defp slide(zip, path, images) do
     rels = Package.rels(zip, path)
 
     content =
       zip
       |> Package.xml(path)
       |> child(["cSld", "spTree"])
-      |> shapes(%{zip: zip, rels: rels})
+      |> shapes(%{zip: zip, rels: rels, images: images})
       |> String.replace(~r/\n{3,}/, "\n\n")
       |> String.trim()
 
@@ -89,13 +89,18 @@ defmodule Undoc.Pptx do
     blip = child(picture, ["blipFill", "blip"])
     svg = blip |> find("svgBlip") |> List.first()
 
-    file =
+    {file, text} =
       case context.rels[attr(blip, "r:embed") || attr(svg, "r:embed")] do
-        {_, path} -> Path.basename(path)
-        nil -> ""
+        {_, path} ->
+          text = Images.text(context.images, path, fn -> Zip.read(context.zip, path) end)
+          {Path.basename(path), text}
+
+        nil ->
+          {"", ""}
       end
 
-    "\n![#{String.replace(alt || "", ~r/[\s\[\]]+/, " ")}](#{file})\n"
+    text = if text == "", do: "", else: "\n#{text}\n\n"
+    "\n![#{String.replace(alt || "", ~r/[\s\[\]]+/, " ")}](#{file})\n#{text}"
   end
 
   defp shape({"graphicFrame", _, _} = frame, context) do

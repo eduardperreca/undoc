@@ -30,9 +30,13 @@ defmodule Undoc do
     * `:format` - skip detection and use this format.
     * `:max_size` - the most bytes a compressed file may expand to, 256 MiB by
       default. Files over the limit return an error with reason `:too_large`.
+    * `:images` - a function that gives the text of an image, from OCR or from a
+      model that describes pictures. See `t:image/0` and [Images and scans](images.md).
+
+          Undoc.convert_file("scan.pdf", images: fn image -> MyApp.OCR.read(image.data) end)
   """
 
-  alias Undoc.{Csv, Docx, Epub, Feed, Html, Notebook, Pdf, Pptx, Text, Xlsx, Zip}
+  alias Undoc.{Csv, Docx, Epub, Feed, Html, Images, Notebook, Pdf, Pptx, Text, Xlsx, Zip}
 
   @typedoc """
   The format of a document. `:feed` is RSS or Atom, `:csv` includes TSV, `:ipynb`
@@ -42,7 +46,17 @@ defmodule Undoc do
           :pdf | :docx | :pptx | :xlsx | :epub | :html | :feed | :csv | :ipynb | :zip | :text
 
   @typedoc "See the options in the module documentation."
-  @type option :: {:format, format} | {:max_size, pos_integer}
+  @type option ::
+          {:format, format}
+          | {:max_size, pos_integer}
+          | {:images, (image -> String.t() | nil)}
+
+  @typedoc """
+  What the `:images` function gets: the bytes of an image file, and what they
+  are, one of `"image/png"`, `"image/jpeg"`, `"image/gif"`, `"image/webp"`,
+  `"image/bmp"` and `"image/tiff"`.
+  """
+  @type image :: %{data: binary, media_type: String.t()}
 
   @max_size 256 * 1024 * 1024
   @converters %{
@@ -125,15 +139,20 @@ defmodule Undoc do
   end
 
   defp attempt(binary, name, opts, convert) do
-    opts = Keyword.validate!(opts, [:format, max_size: @max_size])
+    opts = Keyword.validate!(opts, [:format, :images, max_size: @max_size])
 
     try do
       format = opts[:format] || detect(binary, name, opts)
-      {:ok, convert.(format, opts)}
+
+      # Each file in an archive has images of its own.
+      if format == :zip,
+        do: {:ok, convert.(format, opts)},
+        else: {:ok, Images.remember(opts, &convert.(format, &1))}
     rescue
       error in Undoc.Error -> {:error, error}
       error -> {:error, %Undoc.Error{reason: {:malformed, error}}}
     catch
+      :throw, %Undoc.Error{} = error -> {:error, error}
       _kind, reason -> {:error, %Undoc.Error{reason: {:malformed, reason}}}
     end
   end
@@ -157,7 +176,8 @@ defmodule Undoc do
   end
 
   # Files that can't be converted are left out, like MarkItDown does. Archives
-  # inside archives are too: recursing into them is how zip bombs multiply.
+  # inside archives are too: recursing into them is how zip bombs multiply. An
+  # `:images` function that fails is no reason to leave a file out.
   defp convert_entry(zip, name, opts) do
     binary = Zip.read!(zip, name)
 
@@ -165,6 +185,7 @@ defmodule Undoc do
          {:ok, markdown} <- convert_named(binary, name, Keyword.put(opts, :format, format)) do
       "## File: #{name}\n\n#{markdown}"
     else
+      {:error, %{reason: {:images, _}} = error} -> throw(error)
       _ -> ""
     end
   rescue
