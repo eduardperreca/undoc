@@ -4,7 +4,8 @@ defmodule Undoc.Pdf do
   # where every string lands, and the positions tell spaces, line breaks and
   # paragraphs apart, since a PDF stores none of those.
 
-  alias Undoc.Pdf.{Bidi, Font, Hyphen, Parser, Table}
+  alias Undoc.Images
+  alias Undoc.Pdf.{Bidi, Font, Hyphen, Image, Parser, Table}
 
   @identity {1, 0, 0, 1, 0, 0}
   @max_form_depth 8
@@ -39,20 +40,21 @@ defmodule Undoc.Pdf do
     pages = objects |> root(trailers, get) |> page_dicts(get)
     if pages == [], do: raise(Undoc.Error, reason: {:malformed, :no_pages})
 
-    context = %{get: get, decode: decode}
+    context = %{get: get, decode: decode, images: opts[:images]}
 
     # Fonts are shared between pages, and parsing them is most of the work.
     {pages, _seen} =
       Enum.map_reduce(pages, {%{}, %{}}, fn page, {fonts, votes} ->
         state = draw(page, context, fonts)
-        {runs, votes} = state.runs |> Enum.reverse() |> prepare_rtl(votes)
-        {{layout(runs, state.edges), sizes(state.runs)}, {state.fonts, votes}}
+        {images, runs} = split_images(state.runs)
+        {runs, votes} = prepare_rtl(runs, votes)
+        {{layout(runs, state.edges, images), sizes(runs)}, {state.fonts, votes}}
       end)
 
     sizes = pages |> Enum.map(&elem(&1, 1)) |> Enum.reduce(%{}, &add_sizes/2)
     pages = Enum.map(pages, &elem(&1, 0))
     levels = heading_levels(pages, sizes)
-    texts = pages |> Enum.map(&page_text(&1, levels)) |> Bidi.persian() |> Hyphen.join()
+    texts = page_texts(pages, levels)
 
     if Enum.all?(texts, &(&1 == "")), do: raise(Undoc.Error, reason: :no_text)
     texts
@@ -185,9 +187,11 @@ defmodule Undoc.Pdf do
     %{s | fonts: fonts, font: fonts[ref], size: size}
   end
 
-  # A form is a piece of page content kept apart. Images have no text.
+  # A form is a piece of page content kept apart.
   defp op("Do", [{:name, name}], %{depth: depth} = s, context) when depth < @max_form_depth do
-    case context.get.(resource(s, "XObject", name, context)) do
+    ref = resource(s, "XObject", name, context)
+
+    case context.get.(ref) do
       {:stream, %{"Subtype" => {:name, "Form"}} = dict, _} = form ->
         ctm =
           case context.get.(dict["Matrix"]) do
@@ -198,6 +202,9 @@ defmodule Undoc.Pdf do
         inner = new_state(dict["Resources"] || s.resources, ctm, s.fonts, depth + 1)
         inner = form |> context.decode.() |> run(inner, context)
         %{s | runs: inner.runs ++ s.runs, edges: inner.edges ++ s.edges, fonts: inner.fonts}
+
+      {:stream, %{"Subtype" => {:name, "Image"}}, _} = image when context.images != nil ->
+        draw_image(ref, image, s, context)
 
       _ ->
         s
@@ -228,6 +235,28 @@ defmodule Undoc.Pdf do
 
   defp op("n", _, s, _), do: %{s | path: []}
   defp op(_op, _args, state, _context), do: state
+
+  # An image fills a square of side 1, which the matrix puts on the page. Its text
+  # is kept with the runs, to know what was drawn before and after it.
+  defp draw_image(ref, stream, s, context) do
+    corners = for corner <- [{0, 0}, {1, 0}, {0, 1}, {1, 1}], do: point(corner, s.ctm)
+    {left, right} = corners |> Enum.map(&elem(&1, 0)) |> Enum.min_max()
+    {bottom, top} = corners |> Enum.map(&elem(&1, 1)) |> Enum.min_max()
+    area = %{left: left, right: right, bottom: bottom, top: top}
+    load = fn -> Image.load(stream, context.get, context.decode) end
+
+    with true <- overlaps?(area, context.box),
+         text when text != "" <- Images.text(context.images, ref, load) do
+      %{s | runs: [Map.merge(area, %{image: ref, text: text, angle: {10, 0}}) | s.runs]}
+    else
+      _ -> s
+    end
+  end
+
+  defp overlaps?(_area, nil), do: true
+
+  defp overlaps?(area, {left, bottom, right, top}),
+    do: area.left < right and area.right > left and area.bottom < top and area.top > bottom
 
   # {:h, y, left, right} or {:v, x, bottom, top} on the page, nil if slanted.
   defp edge(from, to, ctm) do
@@ -347,7 +376,25 @@ defmodule Undoc.Pdf do
     end
   end
 
-  defp layout(runs, edges) do
+  # Takes the images out of the runs, which come last one first, and gives both in
+  # order. An image goes between the runs drawn before and after it, and counts
+  # once however often a page draws it.
+  defp split_images(runs) do
+    {images, runs, _count} =
+      runs
+      |> Enum.reverse()
+      |> Enum.reduce({[], [], 0}, fn
+        %{image: _} = image, {images, runs, count} ->
+          {[Map.put(image, :at, count - 0.5) | images], runs, count}
+
+        run, {images, runs, count} ->
+          {images, [run | runs], count + 1}
+      end)
+
+    {images |> Enum.reverse() |> Enum.uniq_by(& &1.image), Enum.reverse(runs)}
+  end
+
+  defp layout(runs, edges, images) do
     {runs, tables} =
       runs
       |> Enum.with_index(fn run, i -> Map.put(run, :at, i) end)
@@ -358,6 +405,7 @@ defmodule Undoc.Pdf do
     |> rtl_lines()
     |> blocks()
     |> Enum.concat(tables)
+    |> Enum.concat(images)
     |> Enum.sort_by(& &1.at)
     |> reading_order()
   end
@@ -422,6 +470,34 @@ defmodule Undoc.Pdf do
   defp add_sizes(a, b), do: Map.merge(a, b, fn _size, m, n -> m + n end)
 
   defp most_common(sizes), do: sizes |> Enum.max_by(fn {size, n} -> {n, size} end) |> elem(0)
+
+  # One text per page. The texts of images stay as they were given, and only what
+  # is between them is cleaned.
+  defp page_texts(pages, levels) do
+    parts =
+      for {blocks, page} <- Enum.with_index(pages),
+          part <- Enum.chunk_by(blocks, &is_map_key(&1, :image)),
+          do: {page, part}
+
+    by_page =
+      parts
+      |> Enum.map(fn {_page, part} -> page_text(part, levels) end)
+      |> Bidi.persian()
+      |> Hyphen.join()
+      |> Enum.zip_with(parts, fn
+        _text, {page, [%{image: _} | _] = images} ->
+          {page, Enum.map_join(images, "\n\n", & &1.text)}
+
+        text, {page, _blocks} ->
+          {page, text}
+      end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    for {_blocks, page} <- Enum.with_index(pages), do: Enum.join(by_page[page] || [], "\n\n")
+  end
+
+  # The text of images is not part of the language or the words of a document.
+  defp page_text([%{image: _} | _], _levels), do: ""
 
   defp page_text(blocks, levels) do
     blocks
