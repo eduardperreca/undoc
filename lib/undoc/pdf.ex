@@ -590,8 +590,15 @@ defmodule Undoc.Pdf do
       else: heading(block.text, level)
   end
 
-  defp heading(text, level),
-    do: String.duplicate("#", level) <> " " <> (text |> String.split() |> Enum.join(" "))
+  # A title goes on one line, but for words split by a hyphen, which `Hyphen` joins.
+  @split_word ~r/(?<=\p{L})-\s*\n\s*(?=\p{Ll})|(?<=\p{Lu})-\s*\n\s*(?=\p{Lu})/u
+
+  defp heading(text, level) do
+    title =
+      text |> String.split(@split_word) |> Enum.map_join("-\n", &Enum.join(String.split(&1), " "))
+
+    String.duplicate("#", level) <> " " <> title
+  end
 
   defp most_common(sizes), do: sizes |> Enum.max_by(fn {size, n} -> {n, size} end) |> elem(0)
 
@@ -716,8 +723,20 @@ defmodule Undoc.Pdf do
     for block <- Enum.reverse(blocks),
         text = IO.iodata_to_binary(block.text),
         String.trim(text) != "",
-        do: %{block | text: text}
+        do: small_caps(%{block | text: text})
   end
+
+  # Titles in small capitals are large letters and smaller ones: "1 INTRODUCTION".
+  # The large ones give the size.
+  defp small_caps(%{sizes: sizes, text: text} = block) when map_size(sizes) == 2 do
+    {small, large} = sizes |> Map.keys() |> Enum.min_max()
+
+    if small > large * 0.7 and not (text =~ ~r/\p{Ll}/u) and text =~ ~r/\p{Lu}{3}/u,
+      do: %{block | sizes: %{large => sizes[small] + sizes[large]}, bold?: true},
+      else: block
+  end
+
+  defp small_caps(block), do: block
 
   # Whether a new line looks different from the ones above: a title right above
   # its text, or above a smaller title, or below the end of a sentence.
