@@ -119,12 +119,19 @@ defmodule Undoc.Pdf.Table do
 
   # Forms use a few lines to frame whole sections. Their text has columns of
   # its own, which one cell would run together.
-  defp columns_inside?(runs), do: Enum.count(lines(runs), &match?([_, _ | _], cells(&1))) >= 2
+  defp columns_inside?(runs), do: Enum.count(lines(runs), &two_cells?(cells(&1))) >= 2
+
+  # The sign of a figure is often set at the other side of its column.
+  defp two_cells?([%{text: sign}, %{text: figure}]) when sign in ~w(+ - − – $ €),
+    do: not number?(figure)
+
+  defp two_cells?(cells), do: match?([_, _ | _], cells)
 
   defp ruled_block(groups, grid) do
     texts =
       for {position, runs} <- groups,
-          lines = runs |> lines() |> Enum.map(&line_text/1) |> Enum.reject(&(&1 == "")),
+          lines =
+            for(line <- lines(runs), text = line_text(line), text != "", do: {hd(line).y, text}),
           lines != [],
           into: %{},
           do: {position, lines}
@@ -152,10 +159,34 @@ defmodule Undoc.Pdf.Table do
     end
   end
 
+  # Reports often draw lines between the columns only. Two columns of figures give
+  # the rows: what isn't beside a figure belongs to the next one below.
+  defp split_row(cells) do
+    case for {_, [_, _, _ | _] = lines} <- cells, Enum.all?(lines, &figure?/1), do: lines do
+      [_, _ | _] = figures -> figures |> Enum.concat() |> Enum.map(&elem(&1, 0)) |> rows_at(cells)
+      _ -> split_lines(Map.new(cells, fn {c, lines} -> {c, Enum.map(lines, &elem(&1, 1))} end))
+    end
+  end
+
+  defp figure?({_y, text}), do: number?(text) or text =~ ~r/\A[-–—.…]+\z/u
+
+  defp rows_at(baselines, cells) do
+    baselines = baselines |> cluster() |> Enum.reverse()
+
+    for {above, y} <- Enum.zip([nil | baselines], baselines),
+        do: Map.new(cells, fn {c, lines} -> {c, beside(lines, above, y)} end)
+  end
+
+  defp beside(lines, above, y) do
+    lines
+    |> Enum.filter(fn {at, _} -> at >= y - @snap and (above == nil or at < above - @snap) end)
+    |> Enum.map_join(" ", &elem(&1, 1))
+  end
+
   # Some tables draw lines around the header only. When all the cells of a row
   # have the same number of lines, those are rows. Two lines may also be one
   # wrapped text, unless a column holds only numbers.
-  defp split_row(cells) do
+  defp split_lines(cells) do
     counts = cells |> Map.values() |> Enum.map(&length/1) |> Enum.uniq()
     numbers? = Enum.any?(cells, fn {_, lines} -> Enum.all?(lines, &number?/1) end)
 
@@ -171,7 +202,7 @@ defmodule Undoc.Pdf.Table do
   defp nth_line(cells, i), do: Map.new(cells, fn {c, lines} -> {c, Enum.at(lines, i)} end)
   defp join_lines(cells), do: Map.new(cells, fn {c, lines} -> {c, Enum.join(lines, " ")} end)
 
-  defp number?(text), do: text =~ ~r/\A[-+−$€£]?\d[\d.,]*%?\z/u
+  defp number?(text), do: text =~ ~r/\A[-+−–$€£]?\s?\d[\d.,]*%?\z/u
 
   # Labels of a diagram line up too, but leave most of the grid empty.
   defp filled?(rows) do

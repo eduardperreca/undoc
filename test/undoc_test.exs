@@ -480,6 +480,67 @@ defmodule UndocTest do
       assert Undoc.convert!(pdf_page(content)) == "Total\n\nll"
     end
 
+    test "every character of the standard encodings and of the fonts with signs" do
+      show = fn codes, font ->
+        Undoc.convert!(pdf_page("BT /F1 12 Tf 20 150 Td (#{codes}) Tj ET", font))
+      end
+
+      font = fn name, rest -> "<< /Subtype /Type1 /BaseFont /#{name} #{rest} >>" end
+
+      assert show.("it\\251s \\256nd \\257ow \\267 \\261 \\252q\\272 `q'", font.("Helvetica", "")) ==
+               "it's find flow • – “q” ‘q’"
+
+      assert show.("\\177 one", font.("Helvetica", "/Encoding /WinAnsiEncoding")) == "• one"
+      assert show.("abc \\245 \\263 \\345", font.("Symbol", "")) == "αβχ ∞ ≥ ∑"
+      assert show.("l n 3 H", font.("ZapfDingbats", "")) == "● ■ ✓ ★"
+
+      names =
+        "/Encoding << /Differences [1 /a.sc /f_f_i /uni00660069 /u1F600 /Tcommaaccent /uniZZZZ] >>"
+
+      assert show.("\\001\\002\\003\\004\\005\\006", font.("Helvetica", names)) == "affifi😀Ţ"
+    end
+
+    test "a footnote drawn first goes below its column" do
+      lines = fn x, name -> for i <- 0..5, into: "", do: text(x, 700 - i * 30, "#{name} #{i}") end
+      content = text(50, 100, "note") <> lines.(50, "left") <> lines.(300, "right")
+      column = fn name -> Enum.map_join(0..5, "\n\n", &"#{name} #{&1}") end
+
+      assert Undoc.convert!(pdf_page(content)) ==
+               column.("left") <> "\n\nnote\n\n" <> column.("right")
+    end
+
+    test "columns of figures give the rows of a table that has no lines between them" do
+      lines =
+        "50 600 400 160 re S 50 740 m 450 740 l S 200 600 m 200 760 l S 320 600 m 320 760 l S\n"
+
+      rows = [
+        {"Gold stock", "11,041", 700},
+        {"Net portfolio holdings", nil, 684},
+        {"of some fund", "213", 672},
+        {"Float", "579", 656}
+      ]
+
+      content =
+        lines <>
+          text(60, 745, "Assets") <>
+          text(210, 745, "Average") <>
+          text(330, 745, "Change") <>
+          for {name, figure, y} <- rows, into: "" do
+            figures =
+              if figure, do: text(230, y, figure) <> text(325, y, "-") <> text(400, y, "5,349")
+
+            "#{text(60, y, name)}#{figures}"
+          end
+
+      assert Undoc.convert!(pdf_page(content)) == """
+             | Assets | Average | Change |
+             | --- | --- | --- |
+             | Gold stock | 11,041 | - 5,349 |
+             | Net portfolio holdings of some fund | 213 | - 5,349 |
+             | Float | 579 | - 5,349 |\
+             """
+    end
+
     test "the number of a title gives its level when the size doesn't" do
       title = fn y, text -> "BT /F1 14 Tf 50 #{y} Td (#{text}) Tj ET\n" end
 
