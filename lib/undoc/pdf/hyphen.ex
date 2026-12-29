@@ -42,10 +42,12 @@ defmodule Undoc.Pdf.Hyphen do
           into: MapSet.new(),
           do: String.downcase(form)
 
-    for page <- pages,
-        regex <- [~r/\p{L}+/u, ~r/\p{L}+(?=(-\p{L}+))/u],
-        parts <- Regex.scan(regex, page),
-        word = parts |> Enum.join() |> String.downcase(),
+    # Most words come back many times, and looking at each once is faster.
+    for text <- pages |> Enum.flat_map(&String.split/1) |> Enum.uniq(),
+        # A word, and the one after a hyphen if there is one.
+        [first | rest] <- Regex.scan(~r/\p{L}+(?=(-\p{L}+)?)/u, text),
+        word <- [first | Enum.map(rest, &(first <> &1))],
+        word = String.downcase(word),
         MapSet.member?(wanted, word),
         into: MapSet.new(),
         do: word

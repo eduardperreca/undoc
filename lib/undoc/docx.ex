@@ -153,9 +153,14 @@ defmodule Undoc.Docx do
   defp run(run, context) do
     props = child(run, "rPr")
 
+    content = nodes(run, context)
+    raised? = props |> child("vertAlign") |> attr("w:val") == "superscript"
+
     [{"b", "strong"}, {"i", "em"}, {"strike", "s"}]
     |> Enum.filter(fn {prop, _} -> on?(child(props, prop)) end)
-    |> Enum.reduce(nodes(run, context), fn {_, tag}, content -> [{tag, [], content}] end)
+    |> Enum.reduce(if(raised?, do: [{"sup", [], content}], else: content), fn {_, tag}, content ->
+      [{tag, [], content}]
+    end)
   end
 
   defp on?(nil), do: false

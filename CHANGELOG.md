@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0
+
+- In PDFs with two columns, a table keeps apart from the text beside it.
+- Powers of ten keep their exponent in PDF, Word, HTML and EPUB: `3.3 × 10^18`,
+  which used to come out as `3.3 × 1018`.
+- Figures close to each other in a PDF table get a cell each.
+- Text that a PDF draws twice, to look bold, is no longer doubled.
+- The names of figures with turned text are not headings, and fewer formulas are
+  taken for tables.
+
 ## 0.7.0
 
 - Excel files from before 2007 (`.xls`).

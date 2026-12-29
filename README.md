@@ -35,7 +35,7 @@ iex> IO.puts(markdown)
 
 ```elixir
 # mix.exs
-{:undoc, "~> 0.7"}
+{:undoc, "~> 0.8"}
 ```
 
 It needs Elixir 1.18 or later. [Floki](https://hex.pm/packages/floki) is the
@@ -130,6 +130,7 @@ differences are on purpose:
   tables that don't mark theirs.
 - Empty spreadsheet cells are empty, not `NaN`. Empty rows and columns go away.
 - Word's "Title" style is a `#` heading, and footnotes are kept.
+- Powers of ten keep their exponent: `3 × 10^19`, not `3 × 1019`.
 - Images keep the name they have inside the file. The bytes are left out, and
   go to the `:images` function if you give one.
 - Feeds give the full content of an entry, or its summary, but not both.

@@ -117,6 +117,13 @@ defmodule UndocTest do
                "a\\_b\n\n```\nx_y = 1\n\n\n  z\n```"
     end
 
+    test "powers of ten keep their exponent" do
+      assert html(
+               "<p>3 × 10<sup>19</sup>, 10<sup>-4</sup>, page 10<sup>3</sup>, x<sup>2</sup></p>"
+             ) ==
+               "3 × 10^19, 10^-4, page 103, x2"
+    end
+
     test "table cells that span columns and rows" do
       assert html("""
              <table><tr><th>a</th><th colspan=2>b|c</th></tr>
@@ -135,6 +142,18 @@ defmodule UndocTest do
       """
 
       assert Undoc.convert!(docx(body)) == "**one phrase** plain added"
+    end
+
+    test "powers of ten keep their exponent" do
+      raised = fn text ->
+        ~s(<w:r><w:rPr><w:b/><w:vertAlign w:val="superscript"/></w:rPr><w:t>#{text}</w:t></w:r>)
+      end
+
+      body =
+        "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>3 × 10</w:t></w:r>#{raised.("19")}</w:p>" <>
+          "<w:p><w:r><w:t>x</w:t></w:r>#{raised.("2")}</w:p>"
+
+      assert Undoc.convert!(docx(body)) == "**3 × 10^19**\n\nx**2**"
     end
 
     test "lists nest, and numbering resumes after a paragraph" do
@@ -396,6 +415,77 @@ defmodule UndocTest do
       assert Undoc.convert!(pdf_page(content)) =~
                "| | #{amounts}Size | Learning rate |\n| --- | --- | --- | --- | --- | --- | --- |\n" <>
                  "| Row 0 | 10.5 | 20.5 | 30.5 | 40.5 | 80.5 | 90.5 |"
+    end
+
+    test "a table beside a column of text stays apart from it" do
+      prose = "this is a line of the text in the other column"
+      left = for i <- 0..9, into: "", do: text(50, 700 - i * 12, "#{i} #{prose}")
+      # A little lower than the lines of the text, as columns often are.
+      right =
+        for {row, i} <- Enum.with_index(~w(One Two Three)),
+            {cell, x} <- [{row, 320}, {"#{i}1.5", 400}, {"#{i}2.5", 428}, {"#{i}3.5", 500}],
+            into: "",
+            do: text(x, 698 - i * 12, cell)
+
+      more = for i <- 4..9, into: "", do: text(320, 700 - i * 12, "#{i} #{prose}")
+
+      markdown = Undoc.convert!(pdf_page(left <> right <> more))
+
+      assert markdown =~
+               "| | | | |\n| --- | --- | --- | --- |\n| One | 01.5 | 02.5 | 03.5 |\n| Two | 11.5 | 12.5 | 13.5 |\n| Three | 21.5 | 22.5 | 23.5 |"
+
+      assert markdown =~ "0 #{prose}\n1 #{prose}\n2 #{prose}\n3 #{prose}"
+    end
+
+    test "a table over both columns stays whole" do
+      prose = "this is a line of the text in the other column"
+
+      table =
+        for {row, i} <- Enum.with_index(~w(One Two Three)),
+            {cell, x} <- [{row, 50}, {"#{i}1.5", 150}, {"#{i}2.5", 350}, {"#{i}3.5", 450}],
+            into: "",
+            do: text(x, 760 - i * 12, cell)
+
+      caption =
+        text(
+          50,
+          720,
+          "Table 1: a caption that goes over the whole width of the page, as wide as both columns are"
+        )
+
+      columns =
+        for x <- [50, 320], i <- 0..9, into: "", do: text(x, 690 - i * 12, "#{i} #{prose}")
+
+      assert Undoc.convert!(pdf_page(table <> caption <> columns)) =~
+               "| Two | 11.5 | 12.5 | 13.5 |"
+    end
+
+    test "powers of ten keep their exponent, and other raised numbers stay as they are" do
+      raised = fn x, y, text -> "BT /F1 7 Tf #{x} #{y + 4} Td (#{text}) Tj ET\n" end
+
+      content =
+        text(50, 700, "3 x 10") <>
+          raised.(78, 700, "19") <>
+          text(50, 660, "x") <>
+          raised.(55, 660, "2") <>
+          text(50, 620, "page 10") <>
+          raised.(85, 620, "3") <>
+          text(50, 580, "about 10") <> raised.(89, 580, "-4") <> text(97, 580, "m")
+
+      assert Undoc.convert!(pdf_page(content)) == "3 x 10^19\n\nx2\n\npage 103\n\nabout 10^-4 m"
+    end
+
+    test "text drawn twice to look bold counts once" do
+      content = text(50, 700, "Total") <> text(50.3, 700, "Total") <> text(50, 660, "ll")
+      assert Undoc.convert!(pdf_page(content)) == "Total\n\nll"
+    end
+
+    test "large text above turned text is the name of a figure" do
+      turned = "BT /F1 10 Tf 0 1 -1 0 60 640 Tm (turned words) Tj ET\n"
+      body = for i <- 0..5, into: "", do: text(50, 600 - i * 12, "Some words of the body")
+      content = "BT /F1 20 Tf 50 700 Td (Some figure) Tj ET\n" <> turned <> body
+
+      assert "Some figure\n\n" <> _ = Undoc.convert!(pdf_page(content))
     end
 
     test "the parts of a formula are not a table" do

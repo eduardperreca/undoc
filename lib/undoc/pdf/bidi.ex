@@ -181,6 +181,12 @@ defmodule Undoc.Pdf.Bidi do
   # Persian document they are the Persian ones. Other languages with these letters
   # are left alone.
   def persian(pages) do
+    if Enum.any?(pages, &(&1 =~ ~r/[\x{0600}-\x{06FF}]/u)),
+      do: persian_pages(pages),
+      else: Enum.map(pages, &String.replace(&1, @joint, ""))
+  end
+
+  defp persian_pages(pages) do
     count = fn regex -> pages |> Enum.map(&length(Regex.scan(regex, &1))) |> Enum.sum() end
     persian = count.(~r/[پچژگکی]/u)
 
