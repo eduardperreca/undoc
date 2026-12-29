@@ -500,6 +500,22 @@ defmodule UndocTest do
       assert show.("\\001\\002\\003\\004\\005\\006", font.("Helvetica", names)) == "affifi😀Ţ"
     end
 
+    test "titles in small capitals, and titles with a word split in two" do
+      small_caps = fn y, [{a, b}, {c, d}] ->
+        "BT /F1 12 Tf 50 #{y} Td (#{a}) Tj /F1 9.6 Tf (#{b}) Tj /F1 12 Tf ( #{c}) Tj /F1 9.6 Tf (#{d}) Tj ET\n"
+      end
+
+      body =
+        for i <- 0..5, into: "", do: text(50, 600 - i * 12, "All about language models and art.")
+
+      content =
+        "BT /F1 18 Tf 50 740 Td (MODELS OF LAN-) Tj 0 -20 Td (GUAGE AND GPT-) Tj ET\n" <>
+          small_caps.(660, [{"1 I", "NTRODUCTION"}, {"T", "O IT"}]) <> body
+
+      assert "# MODELS OF LANGUAGE AND GPT-\n\n## 1 INTRODUCTION TO IT\n\nAll about" <> _ =
+               Undoc.convert!(pdf_page(content))
+    end
+
     test "a footnote drawn first goes below its column" do
       lines = fn x, name -> for i <- 0..5, into: "", do: text(x, 700 - i * 30, "#{name} #{i}") end
       content = text(50, 100, "note") <> lines.(50, "left") <> lines.(300, "right")
@@ -666,15 +682,18 @@ defmodule UndocTest do
     test "a font file says what its codes draw" do
       header = "%!PS-AdobeFont\ndup 11 /alpha put\ndup 33 /arrowright put\ncurrentfile eexec"
 
-      page =
-        "BT /F1 12 Tf 50 700 Td (\\013!) Tj ET"
-        |> pdf_page("<< /Type /Font /Subtype /Type1 /FontDescriptor << /FontFile 9 0 R >> >>")
-        |> String.replace(
-          "trailer",
-          "9 0 obj << /Length #{byte_size(header)} >> stream\n#{header}\nendstream endobj\ntrailer"
-        )
+      map = "1 beginbfchar <21> <0078> endbfchar"
+      stream = &"#{&1} 0 obj << /Length #{byte_size(&2)} >> stream\n#{&2}\nendstream endobj\n"
 
-      assert Undoc.convert!(page) == "α→"
+      page = fn extra ->
+        "BT /F1 12 Tf 50 700 Td (\\013!) Tj ET"
+        |> pdf_page("<< /Subtype /Type1 /FontDescriptor << /FontFile 9 0 R >> #{extra} >>")
+        |> String.replace("trailer", stream.(9, header) <> stream.(10, map) <> "trailer")
+      end
+
+      assert Undoc.convert!(page.("")) == "α→"
+      # The map of the PDF comes first, and may leave codes out.
+      assert Undoc.convert!(page.("/ToUnicode 10 0 R")) == "αx"
     end
 
     test "encrypted files and files without text are errors" do

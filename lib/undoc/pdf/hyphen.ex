@@ -4,7 +4,7 @@ defmodule Undoc.Pdf.Hyphen do
   # belongs to the word ("well-\nknown") is looked up in the rest of the
   # document: how it writes the word elsewhere decides.
 
-  @split ~r/(-?)(\p{L}+)-\n(\p{Ll}+)/u
+  @split ~r/(-?)(\p{L}+)-\n(\p{Ll}+|(?<=\p{Lu}-\n)\p{Lu}+)/u
 
   def join(pages) do
     pages = Enum.map(pages, &String.replace(&1, "\u00AD\n", ""))
@@ -30,6 +30,8 @@ defmodule Undoc.Pdf.Hyphen do
       MapSet.member?(known, String.downcase(first <> "-" <> second)) -> "-"
       # "state-of-" goes on with a hyphen.
       before == "-" -> "-"
+      # "GPT-NEO" is as likely as a word.
+      second =~ ~r/\A\p{Lu}/u -> "-"
       true -> ""
     end
   end
