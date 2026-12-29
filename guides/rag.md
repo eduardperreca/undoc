@@ -5,37 +5,43 @@ model the ones that match a question. `undoc` is the first step: it gives text
 that keeps headings and tables, which is what makes a chunk understandable on
 its own.
 
-## Keep the page number
+## Split the document
 
-An answer is easier to trust when it says where it comes from.
-`Undoc.convert_pages/2` gives one item per PDF page or slide:
+`Undoc.chunks/2` splits it where its sections and paragraphs end:
 
 ```elixir
 {:ok, pages} = Undoc.convert_pages(binary)
 
-chunks =
-  for {text, number} <- Enum.with_index(pages, 1), text != "" do
-    %{text: text, page: number}
-  end
+for chunk <- Undoc.chunks(pages) do
+  chunk.text      #=> "## 3.1 Results\n\nThe second model..."
+  chunk.headings  #=> ["Annual report", "3 Tests", "3.1 Results"]
+  chunk.pages     #=> 4..5
+end
 ```
 
-Blank pages are in the list as empty strings, so the numbers match the
-document. Other formats have no pages and give a single item.
+- **Pages** let an answer say where it comes from. Only PDFs and slides have them:
+  other formats give a single item, so their chunks all say `1..1`. Pass the string
+  of `Undoc.convert/2` to get `nil` instead.
+- **Headings** tell what a passage is about when it doesn't say so itself. Many
+  pipelines embed them with the text:
 
-A sentence that runs over two pages is split between them. When that matters more
-than the page number, use `Undoc.convert/2` and split the whole text.
+  ```elixir
+  Enum.join(chunk.headings, " > ") <> "\n\n" <> chunk.text
+  ```
 
-## Split where the document does
+- **A long table** is cut between rows, and each part has the header.
+- **A paragraph over two pages** is put back together.
 
-For documents without pages, headings are the natural place to split:
+A chunk has 2000 characters at most. To count tokens, give the limit and a function
+that measures a text:
 
 ```elixir
-{:ok, markdown} = Undoc.convert_file("handbook.docx")
-sections = String.split(markdown, ~r/^(?=\#{1,3} )/m, trim: true)
+Undoc.chunks(pages, max: 512, size: &MyApp.Tokenizer.count/1)
 ```
 
-Libraries such as [text_chunker](https://hex.pm/packages/text_chunker) also limit
-the size of each chunk and make them overlap. Tell it that the text is Markdown.
+Chunks don't overlap, since they end where the text does. If your retrieval needs
+that, [text_chunker](https://hex.pm/packages/text_chunker) can do it: tell it that
+the text is Markdown.
 
 ## With Arcana
 

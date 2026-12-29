@@ -16,6 +16,8 @@ defmodule Undoc do
     * `convert_file/2` - convert a file on disk
     * `convert/2` - convert a document held in memory
     * `convert_pages/2` - the same, one item per page or slide
+    * `chunks/2` - split the result for embeddings, with the headings and pages of
+      each part
     * `convert_file!/2` and `convert!/2` - return the Markdown or raise
     * `Undoc.Error` - why a conversion failed
     * `Undoc.Arcana` - file parser for the Arcana RAG library
@@ -41,7 +43,7 @@ defmodule Undoc do
           Undoc.convert_file("scan.pdf", images: fn image -> MyApp.OCR.read(image.data) end)
   """
 
-  alias Undoc.{Charset, Csv, Docx, Eml, Epub, Feed, Html, Images, Msg, Notebook, Odf, Ole}
+  alias Undoc.{Charset, Chunks, Csv, Docx, Eml, Epub, Feed, Html, Images, Msg, Notebook, Odf, Ole}
   alias Undoc.{Pdf, Pptx, Text, Xls, Xlsx, Zip}
 
   @typedoc """
@@ -82,6 +84,13 @@ defmodule Undoc do
   `"image/bmp"` and `"image/tiff"`.
   """
   @type image :: %{data: binary, media_type: String.t()}
+
+  @typedoc """
+  A part of a document, from `chunks/2`: its Markdown, the headings all of it is
+  under, from the outermost, and the pages it comes from, `nil` when they aren't
+  known.
+  """
+  @type chunk :: %{text: String.t(), headings: [String.t()], pages: Range.t() | nil}
 
   @max_size 256 * 1024 * 1024
   @converters %{
@@ -153,6 +162,33 @@ defmodule Undoc do
       Enum.map(pages || [run(binary, format, opts)], &String.trim/1)
     end)
   end
+
+  @doc """
+  Splits converted text into chunks, to embed them or to fit them in a prompt.
+
+  Pass the pages of `convert_pages/2` to know which ones a chunk comes from, or a
+  string.
+
+      {:ok, pages} = Undoc.convert_pages(binary)
+
+      Undoc.chunks(pages)
+      #=> [%{text: "## Results\\n\\n...", headings: ["Report", "Results"], pages: 3..4}, ...]
+
+  A chunk ends where a section or a paragraph does. What is longer than a chunk is
+  cut between list items, sentences or words, a table between rows, with its header
+  in every part, and code between lines. A paragraph that goes on in the next page
+  is put back together.
+
+  ## Options
+
+    * `:max` - the size of the largest chunk, 2000 by default.
+    * `:size` - a function that measures a text. It counts characters by default:
+      pass the one of your tokenizer to count tokens. It is called on small parts
+      and their sizes are added up.
+  """
+  @spec chunks(String.t() | [String.t()], max: pos_integer, size: (String.t() -> non_neg_integer)) ::
+          [chunk]
+  def chunks(markdown_or_pages, opts \\ []), do: Chunks.split(markdown_or_pages, opts)
 
   @doc "Like `convert_file/2`, but returns the Markdown or raises `Undoc.Error`."
   @spec convert_file!(Path.t(), [option]) :: String.t()
