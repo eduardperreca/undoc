@@ -25,6 +25,9 @@ There are two ways to find a table:
 - **From the lines around the cells.** Merged cells and wrapped text are handled.
 - **From text that lines up** in three or more columns, when there are no lines.
 
+A table in one column of a page is kept apart from the text in the other column.
+With three columns of text or more, they can still mix.
+
 Titles above the columns go in the header. One that covers several columns is
 repeated for each: "BLEU" above "EN-DE" and "EN-FR" gives `BLEU EN-DE` and
 `BLEU EN-FR`. When a table has no header that can be recognised, it gets an empty
@@ -33,6 +36,11 @@ one, because Markdown requires it.
 Expect mistakes with diagrams full of boxes, lists of authors set in columns, and
 tables whose columns touch each other. What isn't recognised as a table comes out
 as lines of text.
+
+## Exponents
+
+A small raised number after "10" is a power, and comes out as `10^19`. Other raised
+numbers may be footnotes, so they come out as they are: `x2`.
 
 ## Files that can't be read
 

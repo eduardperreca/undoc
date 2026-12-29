@@ -25,7 +25,18 @@ defmodule Undoc.Html do
   end
 
   def render(nodes) do
-    nodes |> inner(false) |> String.replace(~r/[ \t]+$/m, "") |> String.trim()
+    nodes |> inner(false) |> powers() |> String.replace(~r/[ \t]+$/m, "") |> String.trim()
+  end
+
+  # "10" with a raised number is a power, and without a mark "10^19" reads as 1019.
+  # Other raised numbers may be footnotes, and stay as they are.
+  @raised "\uFFFE"
+  @power ~r/((?:[×·⋅∗*x=≈∼~<>≤≥]\s*|(?<![\d.,])(?=10#{@raised}[-−–]))10)#{@raised}([-−–]?\d{1,3})(?!\d)/u
+
+  defp powers(text) do
+    if String.contains?(text, @raised),
+      do: text |> String.replace(@power, "\\1^\\2") |> String.replace(@raised, ""),
+      else: text
   end
 
   # The text of an image, to go after it.
@@ -59,6 +70,7 @@ defmodule Undoc.Html do
   defp node({:raw, markdown}, _), do: markdown
   defp node({tag, _, _}, _) when tag in @skip, do: ""
   defp node({"br", _, _}, _), do: "\n"
+  defp node({"sup", _, nodes}, false), do: @raised <> inner(nodes, false)
   defp node({"pre", _, nodes}, _), do: fence(inner(nodes, true))
   defp node({_, _, nodes}, true), do: inner(nodes, true)
   defp node({"hr", _, _}, _), do: block("---")

@@ -32,8 +32,15 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 - [x] A `:password` option for encrypted PDFs
 - [x] Scans in CCITT for the `:images` function
 
+## 0.8: tables in papers (done)
+
+- [x] Tables beside a column of text
+- [x] Exponents in powers of ten
+- [x] Text drawn twice
+
 ## Later
 
+- [ ] Tables in pages with three columns of text or more
 - [ ] Scans in JBIG2, which needs a decoder
 
 ## 1.0

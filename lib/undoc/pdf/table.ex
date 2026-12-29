@@ -188,6 +188,16 @@ defmodule Undoc.Pdf.Table do
     telling >= 2 and (ruled? or telling * 4 >= length(filled))
   end
 
+  # A formula with an exponent above it makes two rows, and its brackets open in
+  # one cell and close in another.
+  defp formula?([_, _] = rows) do
+    rows
+    |> List.flatten()
+    |> Enum.any?(&(length(String.split(&1, "(")) != length(String.split(&1, ")"))))
+  end
+
+  defp formula?(_rows), do: false
+
   # Markdown takes the first row as the header. Where the real one is not part
   # of the table, an empty one keeps the figures of the first row out of it.
   defp with_header([first | _] = rows),
@@ -239,12 +249,12 @@ defmodule Undoc.Pdf.Table do
 
   defp aligned(runs) do
     {upright, others} = Enum.split_with(runs, &(&1.angle == @upright))
+    lines = upright |> lines() |> Enum.map(&cells/1)
 
     tables =
-      upright
-      |> lines()
-      |> Enum.map(&cells/1)
-      |> candidates()
+      lines
+      |> page_columns()
+      |> Enum.flat_map(&candidates/1)
       |> Enum.flat_map(&trimmed_table/1)
 
     used = for {_, cells} <- tables, cell <- cells, run <- cell.runs, into: MapSet.new(), do: run
@@ -255,6 +265,68 @@ defmodule Undoc.Pdf.Table do
       {Enum.reject(upright, &MapSet.member?(used, &1)) ++ others, Enum.map(tables, &elem(&1, 0))}
     end
   end
+
+  # A table in one column of a page has the text of the next column beside it.
+  # Gives the lines of each column apart, and those that go over the whole width
+  # together. A stretch without prose on either side is one wide table.
+  defp page_columns(lines) do
+    case gutters(lines) do
+      [] ->
+        [lines]
+
+      [{from, to, _starts} | _] = gutters ->
+        lines
+        |> Enum.chunk_by(fn line -> Enum.any?(line, &(&1.left < from and &1.right > to)) end)
+        |> Enum.flat_map(&split_columns(&1, gutters))
+    end
+  end
+
+  defp split_columns(lines, [{from, to, starts} | _]) do
+    cells = List.flatten(lines)
+    crossed? = Enum.any?(cells, &(&1.left < from and &1.right > to))
+    prose? = Enum.any?(cells, &(prose?(&1) and Enum.any?(starts, fn x -> starts?(&1, x) end)))
+
+    if crossed? or not prose? do
+      [lines]
+    else
+      {left, right} = Enum.split_with(cells, &(&1.left < (from + to) / 2))
+      # Lines of the two columns that are a little apart were one line until now.
+      for side <- [left, right], side != [] do
+        side |> Enum.flat_map(& &1.runs) |> lines() |> Enum.map(&cells/1)
+      end
+    end
+  end
+
+  # The space between two columns of prose, as {from, to, where the columns start}.
+  # ponytail: only the first gutter counts, so with three columns of text a table
+  # in the last two is still mixed. Split again on the right side if files need it.
+  @min_prose_lines 6
+
+  defp gutters(lines) do
+    starts =
+      lines
+      |> List.flatten()
+      |> Enum.filter(&prose?/1)
+      |> Enum.group_by(&round(&1.left / @snap))
+      |> Enum.filter(fn {_, cells} -> length(cells) >= @min_prose_lines end)
+      |> Enum.sort()
+      |> Enum.map(fn {_, cells} -> cells end)
+
+    for [left, right] <- Enum.chunk_every(starts, 2, 1, :discard),
+        start = right |> Enum.map(& &1.left) |> Enum.min(),
+        # Lines over the whole width start where the left column does.
+        ends = for(cell <- left, cell.right < start, do: cell.right),
+        length(ends) >= @min_prose_lines,
+        do: {Enum.max(ends), start, [hd(left).left, start]}
+  end
+
+  defp starts?(cell, x), do: abs(cell.left - x) <= @snap
+
+  # Prose is made of words, and long enough to fill a narrow column.
+  defp prose?(cell),
+    do:
+      byte_size(cell.text) >= 28 and String.length(cell.text) >= 28 and
+        length(String.split(cell.text, " ")) >= 4
 
   # Runs on the same baseline, from the top of the page, left to right.
   defp lines(runs) do
@@ -295,17 +367,25 @@ defmodule Undoc.Pdf.Table do
     |> Enum.chunk_while(
       [],
       fn
-        run, [last | _] = cell when run.x - (last.x + last.width) > last.size * gap ->
-          {:cont, cell(cell), [run]}
+        run, [last | _] = cell ->
+          if apart?(last, run, gap), do: {:cont, cell(cell), [run]}, else: {:cont, [run | cell]}
 
-        run, cell ->
-          {:cont, [run | cell]}
+        run, [] ->
+          {:cont, [run]}
       end,
       fn
         [] -> {:cont, []}
         cell -> {:cont, cell(cell), []}
       end
     )
+  end
+
+  # Two figures are two cells sooner than two words: nobody justifies them.
+  defp apart?(last, run, gap) do
+    space = run.x - (last.x + last.width)
+
+    space > last.size * gap or
+      (space > last.size * 0.6 and last.text =~ ~r/[\d%]\z/ and run.text =~ ~r/\A[-−]?\d/u)
   end
 
   defp cell([last | _] = reversed) do
@@ -467,7 +547,7 @@ defmodule Undoc.Pdf.Table do
 
     with true <- table?,
          rows = aligned_rows(lines, columns),
-         true <- filled?(rows) and telling?(rows, false) do
+         true <- filled?(rows) and telling?(rows, false) and not formula?(rows) do
       {columns, rows}
     else
       _ -> nil

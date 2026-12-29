@@ -115,6 +115,8 @@ defmodule Undoc.Pdf do
       depth: depth,
       stack: [],
       runs: [],
+      # Where each string was drawn, to skip the ones drawn twice.
+      shown: %{},
       # Lines drawn on the page, which may be the borders of a table.
       edges: [],
       path: [],
@@ -319,6 +321,8 @@ defmodule Undoc.Pdf do
       angle: {round(ux * 10), round(uy * 10)}
     }
 
+    {twice?, state} = shown(state, parts, pen)
+
     {offset, runs} =
       Enum.reduce(parts, {0, state.runs}, fn
         {:string, bytes}, acc ->
@@ -331,7 +335,30 @@ defmodule Undoc.Pdf do
           acc
       end)
 
+    runs = if twice?, do: state.runs, else: runs
     %{state | runs: runs, tm: multiply({1, 0, 0, 1, offset, 0}, state.tm)}
+  end
+
+  # Some programs make text bold, or give it a shadow, by drawing it again almost
+  # in the same place.
+  defp shown(state, parts, pen) do
+    {column, row} = {round(pen.x), round(pen.y)}
+    near = min(pen.size * 0.1, 1)
+
+    twice? =
+      Enum.any?(for(i <- -1..1, j <- -1..1, do: {parts, column + i, row + j}), fn key ->
+        case state.shown do
+          %{^key => {x, y, angle, font}} ->
+            angle == pen.angle and font == state.font and abs(x - pen.x) <= near and
+              abs(y - pen.y) <= near
+
+          _ ->
+            false
+        end
+      end)
+
+    place = {pen.x, pen.y, pen.angle, state.font}
+    {twice?, %{state | shown: Map.put(state.shown, {parts, column, row}, place)}}
   end
 
   defp glyph({text, width, space?}, {offset, runs}, state, pen) do
@@ -397,6 +424,7 @@ defmodule Undoc.Pdf do
   defp layout(runs, edges, images) do
     {runs, tables} =
       runs
+      |> powers([])
       |> Enum.with_index(fn run, i -> Map.put(run, :at, i) end)
       |> Table.extract(edges)
 
@@ -424,7 +452,12 @@ defmodule Undoc.Pdf do
 
     sizes_by_page =
       for blocks <- pages,
-          do: for(block <- blocks, heading?(block, body), do: most_common(block.sizes))
+          do:
+            for(
+              {block, next} <- with_next(blocks),
+              heading?(block, body) and not label?(block, next),
+              do: most_common(block.sizes)
+            )
 
     top = sizes_by_page |> Enum.find([body], &(&1 != [])) |> Enum.max()
 
@@ -442,6 +475,40 @@ defmodule Undoc.Pdf do
       Map.merge(levels, %{body: body, bold: min(deepest + 1, @max_level)})
     end)
   end
+
+  # "10" with a small raised number after it is a power. Without a mark "10^19"
+  # reads as 1019. Other raised numbers may be footnotes, and stay as they are.
+  @exponent ~r/\A[-−–]?\d{1,3}\z/u
+
+  defp powers([], done), do: Enum.reverse(done)
+
+  defp powers([first | rest] = runs, [%{text: "0"} = zero, %{text: "1"} = one | before] = done) do
+    if raised?(first, zero) and one.y == zero.y do
+      {exponent, rest} = Enum.split_while(runs, &(raised?(&1, zero) and &1.y == first.y))
+      text = exponent |> Enum.map_join(& &1.text) |> String.trim()
+
+      if text =~ @exponent and power?(text, Enum.find(before, &(String.trim(&1.text) != ""))),
+        do: powers(rest, Enum.reverse([%{first | text: "^" <> first.text} | tl(exponent)], done)),
+        else: powers(rest, Enum.reverse(exponent, done))
+    else
+      powers(rest, [first | done])
+    end
+  end
+
+  defp powers([run | rest], done), do: powers(rest, [run | done])
+
+  defp raised?(run, base) do
+    rise = run.y - base.y
+    space = run.x - (base.x + base.width)
+
+    run.angle == base.angle and run.size < base.size * 0.85 and rise > base.size * 0.15 and
+      rise < base.size * 0.7 and space > -base.size * 0.2 and space < base.size * 2
+  end
+
+  # "10" could end a longer number, or carry a footnote.
+  defp power?(_text, %{text: text}) when text in ~w(× · ⋅ ∗ * x = ≈ ∼ ~ < > ≤ ≥), do: true
+  defp power?(<<digit, _::binary>>, _before) when digit in ?0..?9, do: false
+  defp power?(_text, before), do: before == nil or not (before.text =~ ~r/[\d.,]/)
 
   # Tables have no sizes. Three lines or more are an address or a paragraph.
   defp heading?(%{sizes: sizes, text: text, angle: {10, 0}}, body) do
@@ -523,20 +590,30 @@ defmodule Undoc.Pdf do
 
   defp page_text(blocks, levels) do
     blocks
-    |> Enum.zip(Enum.drop(blocks, 1) ++ [nil])
+    |> with_next()
     |> Enum.map_join("\n\n", fn {block, next} ->
       cond do
+        label?(block, next) -> block.text
         heading?(block, levels.body) -> heading(block.text, levels[most_common(block.sizes)])
         subheading?(block, levels.body) -> heading(block.text, levels.bold)
         bold_title?(block, next, levels.body) -> heading(block.text, levels.bold)
         true -> block.text
       end
     end)
-    |> String.replace(~r/[ \t\x{A0}]+/u, " ")
-    |> String.replace(~r/ ?\n ?/, "\n")
+    # Single spaces, which are most of them, need no replacing.
+    |> String.replace(~r/[ \t\x{A0}]{2,}|[\t\x{A0}]/u, " ")
+    |> String.replace(~r/ \n ?|\n /, "\n")
     |> String.replace(~r/\n{3,}/, "\n\n")
     |> String.trim()
   end
+
+  defp with_next(blocks), do: Enum.zip(blocks, Enum.drop(blocks, 1) ++ [nil])
+
+  # Large text right above text that is turned is the name of a figure.
+  defp label?(%{angle: {10, 0}} = block, %{angle: angle} = next),
+    do: angle != {10, 0} and block.bottom > next.bottom
+
+  defp label?(_block, _next), do: false
 
   # Makes one run of each line that has Hebrew or Arabic in it.
   defp prepare_rtl(runs, votes) do
