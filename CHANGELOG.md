@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0
+
+- `Undoc.chunks/2` splits a converted document for embeddings. Each chunk has the
+  headings and the pages it comes from. Tables keep their header in every part.
+- In PDFs, "3.1 Setup" is a level below "3 Results" also when both are set in the
+  same size.
+
 ## 0.8.0
 
 - In PDFs with two columns, a table keeps apart from the text beside it.

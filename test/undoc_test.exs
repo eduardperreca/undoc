@@ -480,6 +480,20 @@ defmodule UndocTest do
       assert Undoc.convert!(pdf_page(content)) == "Total\n\nll"
     end
 
+    test "the number of a title gives its level when the size doesn't" do
+      title = fn y, text -> "BT /F1 14 Tf 50 #{y} Td (#{text}) Tj ET\n" end
+
+      content =
+        title.(700, "3 Results") <>
+          title.(660, "3.1 Speed") <>
+          title.(620, "3.1.2 Large files") <>
+          title.(580, "Notes") <>
+          for(i <- 0..8, into: "", do: text(50, 540 - i * 12, "Some words of the body"))
+
+      assert Undoc.convert!(pdf_page(content)) =~
+               "# 3 Results\n\n## 3.1 Speed\n\n### 3.1.2 Large files\n\n# Notes\n\n"
+    end
+
     test "large text above turned text is the name of a figure" do
       turned = "BT /F1 10 Tf 0 1 -1 0 60 640 Tm (turned words) Tj ET\n"
       body = for i <- 0..5, into: "", do: text(50, 600 - i * 12, "Some words of the body")

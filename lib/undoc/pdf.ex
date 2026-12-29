@@ -472,8 +472,28 @@ defmodule Undoc.Pdf do
     |> Map.new()
     |> then(fn levels ->
       deepest = levels |> Map.values() |> Enum.max(fn -> 0 end)
-      Map.merge(levels, %{body: body, bold: min(deepest + 1, @max_level)})
+      levels = Map.merge(levels, %{body: body, bold: min(deepest + 1, @max_level)})
+      Map.put(levels, :numbered, numbered_level(pages, levels))
     end)
+  end
+
+  # The level of "3 Results", which that of "3.1 Setup" is counted from.
+  defp numbered_level(pages, levels) do
+    found =
+      for blocks <- pages,
+          {block, next} <- with_next(blocks),
+          heading?(block, levels.body) and not label?(block, next),
+          depth(block.text) == 1,
+          do: levels[most_common(block.sizes)]
+
+    Enum.min(found, fn -> nil end)
+  end
+
+  defp depth(text) do
+    case Regex.run(~r/\A\s*((?:\d{1,2}|[A-Z])(?:\.\d{1,2}){0,4})\.?\s+\p{L}/u, text) do
+      [_, number] -> length(String.split(number, "."))
+      nil -> 0
+    end
   end
 
   # "10" with a small raised number after it is a power. Without a mark "10^19"
@@ -552,6 +572,15 @@ defmodule Undoc.Pdf do
       next.top < block.top and block.bottom - next.top < body * 2
   end
 
+  # Many documents set "3" and "3.1" in the same size, and the number tells more.
+  defp numbered(block, level, levels) do
+    depth = depth(block.text)
+
+    if depth > 1 and levels.numbered,
+      do: heading(block.text, level |> max(levels.numbered + depth - 1) |> min(6)),
+      else: heading(block.text, level)
+  end
+
   defp heading(text, level),
     do: String.duplicate("#", level) <> " " <> (text |> String.split() |> Enum.join(" "))
 
@@ -594,8 +623,8 @@ defmodule Undoc.Pdf do
     |> Enum.map_join("\n\n", fn {block, next} ->
       cond do
         label?(block, next) -> block.text
-        heading?(block, levels.body) -> heading(block.text, levels[most_common(block.sizes)])
-        subheading?(block, levels.body) -> heading(block.text, levels.bold)
+        heading?(block, levels.body) -> numbered(block, levels[most_common(block.sizes)], levels)
+        subheading?(block, levels.body) -> numbered(block, levels.bold, levels)
         bold_title?(block, next, levels.body) -> heading(block.text, levels.bold)
         true -> block.text
       end

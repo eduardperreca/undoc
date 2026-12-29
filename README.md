@@ -51,6 +51,14 @@ Undoc.convert_pages(binary)                # {:ok, ["page 1", "page 2", ...]}
 Undoc.convert_file!("report.pdf")          # returns the Markdown or raises
 ```
 
+For RAG, split the pages where sections and paragraphs end. Each chunk has the
+headings and the pages it comes from:
+
+```elixir
+Undoc.chunks(pages)
+# [%{text: "## 3.1 Results\n\n...", headings: ["Annual report", "3.1 Results"], pages: 4..5}, ...]
+```
+
 With a function that reads pictures, from OCR or a model, images get a text and
 scanned PDFs can be read:
 
