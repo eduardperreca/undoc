@@ -48,12 +48,10 @@ defmodule Undoc.Pdf do
         state = draw(page, context, fonts)
         {images, runs} = split_images(state.runs)
         {runs, votes} = prepare_rtl(runs, votes)
-        {{layout(runs, state.edges, images), sizes(runs)}, {state.fonts, votes}}
+        {layout(runs, state.edges, images), {state.fonts, votes}}
       end)
 
-    sizes = pages |> Enum.map(&elem(&1, 1)) |> Enum.reduce(%{}, &add_sizes/2)
-    pages = Enum.map(pages, &elem(&1, 0))
-    levels = heading_levels(pages, sizes)
+    levels = heading_levels(pages, text_sizes(pages))
     texts = page_texts(pages, levels)
 
     if Enum.all?(texts, &(&1 == "")), do: raise(Undoc.Error, reason: :no_text)
@@ -438,6 +436,17 @@ defmodule Undoc.Pdf do
     |> reading_order()
   end
 
+  # The sizes of the paragraphs, if there are enough of them: a file full of tables
+  # has more text in small notes around them.
+  defp text_sizes(pages) do
+    blocks = for blocks <- pages, %{sizes: _} = block <- blocks, do: block
+    long = Enum.filter(blocks, &(byte_size(&1.text) >= 200))
+
+    for %{sizes: sizes} <- if(length(long) < 5, do: blocks, else: long), reduce: %{} do
+      all -> Map.merge(all, sizes, fn _size, m, n -> m + n end)
+    end
+  end
+
   # Titles are set larger than the body, the size most of the document has.
   # Level 1 is the largest title of the first page that has one, which is the
   # title of the document, and smaller sizes follow down to @max_level.
@@ -541,7 +550,7 @@ defmodule Undoc.Pdf do
   # Subtitles are often just bold. A lone bold line may also be a label or a
   # sentence, so only numbered ones count: "3.2 Attention", "A.1. Setup". One
   # that ends in a number is a line of the table of contents.
-  @numbered ~r/\A\s*(\d{1,2}|[A-Z])(\.\d{1,2}){0,3}\.?\s+\p{Lu}[^\n]*\p{L}{2}[^\n]*[^.:;,\n]\s*\z/u
+  @numbered ~r/\A\s*(\d{1,2}|[A-Z]|[IVX]{2,5})(\.\d{1,2}){0,3}\.?\s+\p{Lu}[^\n]*\p{L}{2}[^\n]*[^.:;,\n]\s*\z/u
 
   defp subheading?(%{bold?: true, text: text, sizes: sizes, angle: {10, 0}}, body) do
     most_common(sizes) >= body and String.length(text) <= @max_heading and
@@ -583,9 +592,6 @@ defmodule Undoc.Pdf do
 
   defp heading(text, level),
     do: String.duplicate("#", level) <> " " <> (text |> String.split() |> Enum.join(" "))
-
-  defp sizes(runs), do: Enum.frequencies_by(runs, &rounded(&1.size))
-  defp add_sizes(a, b), do: Map.merge(a, b, fn _size, m, n -> m + n end)
 
   defp most_common(sizes), do: sizes |> Enum.max_by(fn {size, n} -> {n, size} end) |> elem(0)
 
@@ -696,7 +702,7 @@ defmodule Undoc.Pdf do
     {blocks, _last} =
       Enum.reduce(runs, {[], nil}, fn run, {blocks, last} ->
         gap = if last, do: gap(last, run), else: :block
-        gap = if gap == "\n" and restyled?(hd(blocks), run), do: :block, else: gap
+        gap = if gap == "\n" and restyled?(hd(blocks), last, run), do: :block, else: gap
 
         blocks =
           case {gap, blocks} do
@@ -714,10 +720,13 @@ defmodule Undoc.Pdf do
   end
 
   # Whether a new line looks different from the ones above: a title right above
-  # its text, or above a smaller title.
-  defp restyled?(block, run) do
+  # its text, or above a smaller title, or below the end of a sentence.
+  defp restyled?(block, last, run) do
     size = most_common(block.sizes)
-    (block.bold? and not run.bold?) or max(size, run.size) > min(size, run.size) * 1.05
+
+    (block.bold? and not run.bold?) or
+      (run.bold? and not block.bold? and last.text =~ ~r/[.:?!]\s*\z/) or
+      max(size, run.size) > min(size, run.size) * 1.05
   end
 
   defp grow(nil, _gap, run) do
@@ -751,8 +760,9 @@ defmodule Undoc.Pdf do
   defp rounded(size), do: round(size * 2) / 2
 
   # Most files draw text in reading order, but some draw a title or a header
-  # last. A block moves only to go before what lies right below it, so columns,
-  # which don't overlap, stay in the order they were drawn.
+  # last, and some a footnote or a footer first. A block moves only to go before
+  # what lies right below it, or after what lies right above it, so columns, which
+  # don't overlap, stay in the order they were drawn.
   # ponytail: compares all pairs, so very busy pages keep the drawing order. A
   # sweep over sorted blocks would lift the limit.
   @max_sorted_blocks 1000
@@ -767,11 +777,31 @@ defmodule Undoc.Pdf do
         {i, for({other, j} <- indexed, above?(other, block), do: j)}
       end
 
+    {early, others} = Enum.split_with(indexed, &early?(&1, indexed, above))
+
     {order, _placed} =
-      Enum.reduce(indexed, {[], MapSet.new()}, fn {_, i}, state -> place(i, above, state) end)
+      Enum.reduce(others ++ early, {[], MapSet.new()}, fn {_, i}, state ->
+        place(i, above, state)
+      end)
 
     by_index = Map.new(indexed, fn {block, i} -> {i, block} end)
-    order |> Enum.reverse() |> Enum.map(&by_index[&1])
+
+    early
+    |> Enum.reduce(Enum.reverse(order), fn {_, i}, order -> after_above(order, i, above[i]) end)
+    |> Enum.map(&by_index[&1])
+  end
+
+  # Drawn before something it is below of, and before most of what is higher on the
+  # page: it is this block that is out of place, and not what is above it.
+  defp early?({block, i}, indexed, above) do
+    Enum.any?(above[i], &(&1 > i)) and
+      Enum.count(indexed, fn {b, j} -> j > i and b.bottom > block.top end) * 2 > length(indexed)
+  end
+
+  defp after_above(order, i, above) do
+    order = List.delete(order, i)
+    last = order |> Enum.with_index() |> Enum.filter(&(elem(&1, 0) in above)) |> List.last()
+    if last, do: List.insert_at(order, elem(last, 1) + 1, i), else: [i | order]
   end
 
   # Places everything above a block first. "Above" can't loop: each step up
