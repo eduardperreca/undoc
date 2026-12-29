@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0
+
+- OpenDocument text, sheets and slides (`.odt`, `.ods`, `.odp`), with footnotes,
+  tracked changes, the data of charts and speaker notes.
+- Email: `.eml` files and Outlook messages (`.msg`), with their attachments
+  converted after the message.
+- Text in Cyrillic, Greek, Chinese, Japanese, Korean and other charsets that are not
+  Unicode. HTML, XML and email say which one they are in, and for other files there
+  is a `:charset` option.
+- Curly quotes and the euro sign come out right in Western text that is not Unicode:
+  it is now read as Windows-1252 and not Latin-1.
+- Office files with a password give the reason `:encrypted`.
+
 ## 0.5.0
 
 - An `:images` option: a function that gets each image of a PDF, Word, PowerPoint or

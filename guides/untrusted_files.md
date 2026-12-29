@@ -9,7 +9,8 @@ about it, and what is left to you.
   compressed, and a small file can expand to gigabytes. `undoc` stops at
   `:max_size`, 256 MiB by default, counting what really comes out and not the
   size the file declares. The result is `reason: :too_large`.
-- **Archives inside archives are skipped.** They are how zip bombs multiply.
+- **Archives inside archives are skipped.** They are how zip bombs multiply. So are
+  archives attached to email, and the attachments of attached email.
 - **XML entities are refused**, so a file can't use them to read your disk or to
   expand without end.
 - **Nothing is fetched.** Links to pages and images are never opened.

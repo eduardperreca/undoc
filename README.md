@@ -3,8 +3,8 @@
 [![CI](https://github.com/eduardperreca/undoc/actions/workflows/ci.yml/badge.svg)](https://github.com/eduardperreca/undoc/actions/workflows/ci.yml)
 [![Hex.pm](https://img.shields.io/hexpm/v/undoc.svg)](https://hex.pm/packages/undoc)
 
-Turn PDF, Word, PowerPoint, Excel, EPUB and HTML files into Markdown that an
-LLM can read. A port of Microsoft's
+Turn PDF, Word, PowerPoint, Excel, OpenDocument, email, EPUB and HTML files into
+Markdown that an LLM can read. A port of Microsoft's
 [MarkItDown](https://github.com/microsoft/markitdown) in pure Elixir: no
 Python, no NIFs, no external programs.
 
@@ -35,7 +35,7 @@ iex> IO.puts(markdown)
 
 ```elixir
 # mix.exs
-{:undoc, "~> 0.5"}
+{:undoc, "~> 0.6"}
 ```
 
 It needs Elixir 1.18 or later. [Floki](https://hex.pm/packages/floki) is the
@@ -99,13 +99,15 @@ config :arcana,
 | DOCX | Headings, nested lists, tables, links, footnotes, equations as LaTeX |
 | PPTX | Titles, text, tables, chart data and speaker notes, slide by slide |
 | XLSX | One table per sheet, with dates as dates |
+| ODT, ODS, ODP | The same as Word, Excel and PowerPoint |
+| EML, MSG | The headers, the text, and the attachments it can read |
 | EPUB | Metadata and chapters |
 | HTML | Everything Markdown can express, `rowspan` and `colspan` included |
 | RSS, Atom | Entries with their dates and full content |
 | CSV, TSV | A table. Commas, semicolons and tabs are detected |
 | Jupyter | Markdown and code cells |
 | ZIP | Every file inside that it can read |
-| Text, JSON, XML | As they are, in UTF-8 |
+| Text, JSON, XML | As they are, in UTF-8. Other charsets with the `:charset` option |
 
 ## Uploads from strangers
 
@@ -145,8 +147,7 @@ Not here yet:
 - **PDFs that ask for a password.** Those that are encrypted but open without
   one are read.
 - **CJK fonts that carry no Unicode map.**
-- `.xls`, Outlook `.msg`, audio, image captions, YouTube and other URLs.
-- Text encodings other than UTF-8, UTF-16 and Latin-1.
+- `.xls`, audio, image captions, YouTube and other URLs.
 
 If you need those today and can ship a NIF,
 [xberg](https://hex.pm/packages/xberg) covers more formats.

@@ -7,7 +7,7 @@ format is chosen.
 
 ```elixir
 # mix.exs
-{:undoc, "~> 0.5"}
+{:undoc, "~> 0.6"}
 ```
 
 There is nothing else to install: no Python, no system package, no NIF to
@@ -43,6 +43,16 @@ still read as a PDF. A few formats can't be told from their content:
 
 - **HTML fragments** without an `<html>` tag look like text too. Pass
   `format: :html`.
+
+Text that is not in Unicode is read as Windows-1252, unless the document says
+something else, as most HTML, XML and email does. For the rest there is an option:
+
+```elixir
+Undoc.convert_file("old.csv", charset: "shift_jis")
+```
+
+It counts only for text that is not valid UTF-8, so it is safe to set it for all the
+files of a customer.
 
 The names of all formats are in `t:Undoc.format/0`.
 

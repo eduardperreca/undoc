@@ -18,11 +18,11 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 - [x] The same function for scanned pages, which have no text today
 - [x] Images of Word, PowerPoint and EPUB files too
 
-## 0.6: more formats
+## 0.6: more formats (done)
 
-- [ ] OpenDocument text, sheets and slides (`.odt`, `.ods`, `.odp`)
-- [ ] Outlook messages (`.msg`) and `.eml`
-- [ ] Text files that are not UTF-8
+- [x] OpenDocument text, sheets and slides (`.odt`, `.ods`, `.odp`)
+- [x] Outlook messages (`.msg`) and `.eml`
+- [x] Text files that are not UTF-8
 
 ## 0.7: old and large files
 

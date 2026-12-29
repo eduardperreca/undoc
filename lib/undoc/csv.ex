@@ -1,8 +1,8 @@
 defmodule Undoc.Csv do
   @moduledoc false
 
-  def convert(binary, _opts) do
-    text = Undoc.Text.decode(binary)
+  def convert(binary, opts) do
+    text = Undoc.Text.decode(binary, opts)
     [first | _] = String.split(text, "\n", parts: 2)
     <<separator>> = Enum.max_by([",", ";", "\t"], &length(String.split(first, &1)))
 
