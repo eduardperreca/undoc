@@ -249,8 +249,11 @@ defmodule Undoc.Pdf.Font do
         }
 
       subtype ->
-        base = if cmap == %{}, do: built_in(dict, get, decode), else: standard(dict)
-        chars = dict["Encoding"] |> get.() |> encoding(base, get) |> Map.merge(cmap, &either/3)
+        encoding = get.(dict["Encoding"])
+        # A map can leave codes out, and only the font file says what they are.
+        own? = cmap == %{} or encoding == nil
+        base = if own?, do: built_in(dict, get, decode), else: standard(dict)
+        chars = encoding |> encoding(base, get) |> Map.merge(cmap, &either/3)
         {widths, default} = widths(dict, get)
         # A Type 3 font has its own scale, usually far from a thousandth.
         scale = if subtype == {:name, "Type3"}, do: type3_scale(dict, get), else: 1
