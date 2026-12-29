@@ -33,7 +33,7 @@ defmodule Undoc.Pdf do
 
   defp read_pages(binary, opts) do
     budget = Parser.budget(opts[:max_size])
-    {objects, trailers} = Parser.objects(binary, budget)
+    {objects, trailers} = Parser.objects(binary, budget, opts[:password])
     get = &Parser.resolve(&1, objects)
     decode = &Parser.decode(&1, budget)
 
@@ -463,6 +463,28 @@ defmodule Undoc.Pdf do
 
   defp subheading?(_block, _body), do: false
 
+  # Without a number it has to be right above a paragraph, and start where it does.
+  # A label such as "Bill to" has only a few words below it.
+  @bold_title ~r/\A\s*\p{Lu}[^\n]*\p{L}{2}[^\n]*[^.:;,\n]\s*\z/u
+  @max_bold_title 80
+  @min_paragraph 120
+
+  defp bold_title?(%{bold?: true, angle: {10, 0}} = block, %{bold?: false} = next, body) do
+    title? =
+      most_common(block.sizes) >= body and String.length(block.text) <= @max_bold_title and
+        block.text =~ @bold_title and not (block.text =~ ~r/\s\d+\s*\z/)
+
+    title? and right_above?(block, next, body) and not heading?(next, body) and
+      String.length(next.text) >= @min_paragraph
+  end
+
+  defp bold_title?(_block, _next, _body), do: false
+
+  defp right_above?(block, next, body) do
+    next.angle == block.angle and abs(next.left - block.left) < body * 2.5 and
+      next.top < block.top and block.bottom - next.top < body * 2
+  end
+
   defp heading(text, level),
     do: String.duplicate("#", level) <> " " <> (text |> String.split() |> Enum.join(" "))
 
@@ -501,10 +523,12 @@ defmodule Undoc.Pdf do
 
   defp page_text(blocks, levels) do
     blocks
-    |> Enum.map_join("\n\n", fn block ->
+    |> Enum.zip(Enum.drop(blocks, 1) ++ [nil])
+    |> Enum.map_join("\n\n", fn {block, next} ->
       cond do
         heading?(block, levels.body) -> heading(block.text, levels[most_common(block.sizes)])
         subheading?(block, levels.body) -> heading(block.text, levels.bold)
+        bold_title?(block, next, levels.body) -> heading(block.text, levels.bold)
         true -> block.text
       end
     end)

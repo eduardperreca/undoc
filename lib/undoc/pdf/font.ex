@@ -3,7 +3,7 @@ defmodule Undoc.Pdf.Font do
   # Turns the bytes of a string into `{text, width, space?}` glyphs, with the
   # width in thousandths of the font size.
 
-  alias Undoc.Pdf.{Cff, Parser}
+  alias Undoc.Pdf.{Cff, Cid, Parser}
 
   # Glyph names of the printable ASCII and Latin-1 characters, in code order.
   @ascii ~w(space exclam quotedbl numbersign dollar percent ampersand quotesingle parenleft
@@ -177,11 +177,14 @@ defmodule Undoc.Pdf.Font do
       {:name, "Type0"} ->
         descendant = dict["DescendantFonts"] |> get.() |> List.wrap() |> List.first() |> get.()
         widths = descendant["W"] |> get.() |> cid_widths(get, %{})
+        ordering = ordering(descendant, get)
+        codec = dict["Encoding"] |> get.() |> encoding_name() |> Cid.codec(ordering)
 
         %{
           bytes: 2,
+          codec: codec,
           chars: cmap,
-          widths: widths,
+          widths: widths(widths, codec, ordering),
           default: get.(descendant["DW"]) || 1000,
           bold?: bold?(dict["BaseFont"])
         }
@@ -196,6 +199,7 @@ defmodule Undoc.Pdf.Font do
 
         %{
           bytes: 1,
+          codec: nil,
           chars: chars,
           widths: widths,
           default: default,
@@ -208,6 +212,32 @@ defmodule Undoc.Pdf.Font do
   # Computer Modern's.
   defp bold?({:name, name}), do: name =~ ~r/bold|black|heavy|medi\b|medi[A-Z]|cmbx/i
   defp bold?(_), do: false
+
+  defp ordering(descendant, get) do
+    with %{} = info <- get.(descendant["CIDSystemInfo"]),
+         {:string, ordering} <- get.(info["Ordering"]) do
+      ordering
+    else
+      _ -> nil
+    end
+  end
+
+  defp encoding_name({:name, name}), do: name
+  defp encoding_name(_), do: nil
+
+  # Widths go by the number of a character, which is its code only in the first
+  # case. In the others the text says which one it is.
+  defp widths(widths, codec, _ordering) when codec == nil or is_tuple(codec), do: widths
+
+  defp widths(widths, _codec, ordering),
+    do: Map.new(widths, fn {cid, width} -> {Cid.text(ordering, cid), width} end)
+
+  def glyphs(%{codec: codec} = font, bytes) when codec != nil do
+    for {code, size, text} <- Cid.split(codec, bytes) do
+      width = if is_tuple(codec), do: font.widths[code], else: font.widths[text]
+      {Map.get(font.chars, code, text), width || font.default, size == 1 and code == 32}
+    end
+  end
 
   def glyphs(font, bytes) do
     size = font.bytes * 8

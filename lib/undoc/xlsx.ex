@@ -21,8 +21,12 @@ defmodule Undoc.Xlsx do
 
     for sheet <- workbook |> child("sheets") |> children("sheet"),
         {"worksheet", path} <- [rels[attr(sheet, "r:id")]] do
-      rows = zip |> Package.xml(path) |> child("sheetData") |> children("row")
-      "## #{attr(sheet, "name")}\n\n" <> (rows |> Enum.map(&row(&1, context)) |> Table.sparse())
+      # The rows are replaced by their cells while the sheet is read.
+      data =
+        zip |> Package.xml(path, each: {"row", &{:row, row(&1, context)}}) |> child("sheetData")
+
+      rows = for {_, _, rows} <- List.wrap(data), {:row, cells} <- rows, do: cells
+      "## #{attr(sheet, "name")}\n\n" <> Table.sparse(rows)
     end
     |> Enum.join("\n\n")
   end
@@ -42,24 +46,27 @@ defmodule Undoc.Xlsx do
     end)
   end
 
-  defp epoch(value) when value in ~w(1 true), do: ~N[1904-01-01 00:00:00]
-  defp epoch(_), do: ~N[1899-12-30 00:00:00]
+  def epoch(value) when value in ~w(1 true), do: ~N[1904-01-01 00:00:00]
+  def epoch(_), do: ~N[1899-12-30 00:00:00]
 
   # Indexes of the cell styles that show a number as a date.
   defp date_styles(xml) do
-    custom =
+    codes =
       for format <- xml |> child("numFmts") |> children("numFmt"),
-          code = Regex.replace(~r/"[^"]*"|\\.|\[[^\]]*\]/, attr(format, "formatCode") || "", ""),
-          code =~ ~r/[ymdhs]/i,
-          do: attr(format, "numFmtId")
-
-    dates = MapSet.new(Enum.map(@date_formats, &Integer.to_string/1) ++ custom)
+          into: %{},
+          do: {attr(format, "numFmtId"), attr(format, "formatCode")}
 
     for {xf, i} <- xml |> child("cellXfs") |> children("xf") |> Enum.with_index(),
-        MapSet.member?(dates, attr(xf, "numFmtId")),
+        id = attr(xf, "numFmtId"),
+        date?(String.to_integer(id), codes[id]),
         into: MapSet.new(),
         do: Integer.to_string(i)
   end
+
+  # Whether a number format shows a date, from its id or its code.
+  def date?(id, _code) when id in @date_formats, do: true
+  def date?(_id, nil), do: false
+  def date?(_id, code), do: Regex.replace(~r/"[^"]*"|\\.|\[[^\]]*\]/, code, "") =~ ~r/[ymdhs]/i
 
   # A row as %{column => text}, without the empty cells.
   defp row(row, context) do
@@ -102,7 +109,7 @@ defmodule Undoc.Xlsx do
     end
   end
 
-  defp date(serial, epoch) do
+  def date(serial, epoch) do
     # Excel believes 1900 was a leap year, so its first 59 days are one off.
     days = if serial < 60 and epoch.year == 1899, do: serial + 1, else: serial
     datetime = NaiveDateTime.add(epoch, round(days * 86_400))

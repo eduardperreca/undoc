@@ -15,8 +15,8 @@ the hyphen elsewhere.
 ## Headings
 
 A line is a heading when its font is larger than that of the text, or when it is
-bold and starts with a number, such as "2.1 Setup". A bold line of the same size
-without a number stays text.
+bold and either starts with a number, such as "2.1 Setup", or is right above a
+paragraph. Other bold lines, such as labels, stay text.
 
 ## Tables
 
@@ -39,11 +39,12 @@ as lines of text.
 | Reason | Meaning |
 | --- | --- |
 | `:no_text` | The pages are pictures, usually a scan. There is no OCR, but [you can add one](images.md) |
-| `:encrypted` | It asks for a password. Files that are encrypted but open without one are read |
+| `:encrypted` | It asks for a password. Pass it with the `:password` option. Files that are encrypted but open without one are read |
 | `{:malformed, term}` | The file is damaged |
 
-Some Chinese, Japanese and Korean files don't say which characters their fonts
-draw. Those give `:no_text` too.
+Fonts that don't say which characters they draw are read when they follow one of the
+usual encodings, as most Chinese, Japanese and Korean ones do. A file where no font
+does gives `:no_text` too.
 
 ## Speed
 

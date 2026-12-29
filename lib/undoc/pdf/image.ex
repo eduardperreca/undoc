@@ -1,8 +1,8 @@
 defmodule Undoc.Pdf.Image do
   @moduledoc false
-  # Image objects as files: JPEG data is one already, and pixels are put in a PNG.
-  # Those that would need their pixels converted (CMYK, spot colours) or another
-  # decoder (JBIG2, CCITT, JPEG 2000, LZW) give nil.
+  # Image objects as files: JPEG data is one already, fax data is put in a TIFF, and
+  # pixels in a PNG. Those that would need their pixels converted (CMYK, spot
+  # colours) or another decoder (JBIG2, JPEG 2000, LZW) give nil.
 
   # `get` resolves references, `decode` gives the bytes of a stream.
   def load({:stream, dict, data}, get, decode) do
@@ -12,6 +12,11 @@ defmodule Undoc.Pdf.Image do
     case Enum.split(filters, -1) do
       {before, [{:name, name}]} when name in ["DCTDecode", "DCT"] ->
         decode.({:stream, %{"Filter" => before}, data})
+
+      {before, [{:name, name}]} when name in ["CCITTFaxDecode", "CCF"] ->
+        fax = decode.({:stream, %{"Filter" => before}, data})
+        params = params(dict, get)
+        tiff(fax, dict["Width"], dict["Height"], params, range(dict, get) == [1, 0])
 
       _ ->
         with {bits, type, channels, palette} <- color(dict, is_function(data), get, decode),
@@ -106,12 +111,63 @@ defmodule Undoc.Pdf.Image do
   defp fit(bytes, size) when byte_size(bytes) >= size, do: binary_part(bytes, 0, size)
   defp fit(bytes, size), do: bytes <> <<0::size((size - byte_size(bytes)) * 8)>>
 
+  # The parameters of the last filter.
+  defp params(dict, get) do
+    params = with list when is_list(list) <- dict["DecodeParms"], do: get.(List.last(list))
+    params = if is_map(params), do: params, else: %{}
+    Map.new(params, fn {name, value} -> {name, get.(value)} end)
+  end
+
+  # Faxes and black and white scans. TIFF holds the same data, if rows don't start
+  # on a new byte, and if those of the older kind have a mark between them.
+  defp tiff(data, width, height, params, negative?)
+       when is_integer(width) and is_integer(height) do
+    k = Map.get(params, "K", 0)
+
+    if fits_tiff?(data, width, k, params) do
+      # Which of the two is black, after what the filter and the image say.
+      inverted? = params["BlackIs1"] == true != negative?
+
+      # {tag, type, value}, where type 3 has 16 bits and 4 has 32.
+      tags =
+        [
+          {256, 4, width},
+          {257, 4, height},
+          {258, 3, 1},
+          {259, 3, if(k < 0, do: 4, else: 3)},
+          {262, 3, if(inverted?, do: 1, else: 0)},
+          {273, 4, 8},
+          {277, 3, 1},
+          {278, 4, height},
+          {279, 4, byte_size(data)}
+        ] ++ if(k < 0, do: [], else: [{292, 4, min(k, 1)}])
+
+      # The list of tags has to start at an even byte.
+      data = if rem(byte_size(data), 2) == 1, do: data <> <<0>>, else: data
+
+      # In this byte order a small number is the same in both types.
+      entries =
+        for {tag, type, value} <- tags,
+            into: "",
+            do: <<tag::little-16, type::little-16, 1::little-32, value::little-32>>
+
+      <<"II*", 0, 8 + byte_size(data)::little-32, data::binary, length(tags)::little-16,
+        entries::binary, 0::32>>
+    end
+  end
+
+  defp tiff(_data, _width, _height, _params, _negative?), do: nil
+
+  defp fits_tiff?(data, width, k, params) do
+    data != "" and Map.get(params, "Columns", 1728) == width and
+      params["EncodedByteAlign"] != true and (k < 0 or match?(<<0::11, _::bitstring>>, data))
+  end
+
   # A PNG has a byte before each row that says how it is filtered. PDFs borrow the
   # same filters, so rows are copied as they are: `:kept` if they have that byte.
   defp row_filter(dict, {channels, bits, width}, get) do
-    params = with list when is_list(list) <- dict["DecodeParms"], do: get.(List.last(list))
-    params = if is_map(params), do: params, else: %{}
-    param = fn name, default -> get.(Map.get(params, name, default)) end
+    params = params(dict, get)
+    param = &Map.get(params, &1, &2)
 
     predictor = param.("Predictor", 1)
     layout = {param.("Colors", 1), param.("BitsPerComponent", 8), param.("Columns", 1)}

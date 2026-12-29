@@ -7,7 +7,7 @@ format is chosen.
 
 ```elixir
 # mix.exs
-{:undoc, "~> 0.6"}
+{:undoc, "~> 0.7"}
 ```
 
 There is nothing else to install: no Python, no system package, no NIF to
@@ -64,11 +64,14 @@ next:
 ```elixir
 case Undoc.convert(binary) do
   {:ok, markdown} -> {:ok, markdown}
-  {:error, %Undoc.Error{reason: :encrypted}} -> {:error, "Remove the password first."}
+  {:error, %Undoc.Error{reason: :encrypted}} -> {:error, "This file needs a password."}
   {:error, %Undoc.Error{reason: :no_text}} -> {:error, "This looks like a scan."}
   {:error, %Undoc.Error{} = error} -> {:error, Exception.message(error)}
 end
 ```
+
+If you have the password of a PDF, pass it as `password: "..."`. A wrong one gives
+`:encrypted` again. Office files with a password can't be opened.
 
 Damaged files are an error as well: `reason: {:malformed, term}`. The functions
 without a `!` don't raise because of what is in a document.

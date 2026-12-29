@@ -294,4 +294,32 @@ defmodule Undoc.ImagesTest do
 
     assert {:ok, "![alt](a.png)\n\nseen", _} = Undoc.Arcana.parse(binary, images: ask())
   end
+
+  # The data is not checked here, only that the file says the right things of it.
+  test "scans compressed like a fax are TIFF files" do
+    image = fn params ->
+      {"/Width 16 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 1 " <>
+         "/Filter /CCITTFaxDecode /DecodeParms << /Columns 16 #{params} >>", "faxdata"}
+    end
+
+    tags = fn params ->
+      Undoc.convert(pdf(["100 0 0 100 0 0 cm /I1 Do"], [image.(params)]), images: ask())
+
+      for %{data: data, media_type: "image/tiff"} <- asked() do
+        <<"II*", 0, at::little-32, _::binary>> = data
+        assert binary_part(data, 8, 7) == "faxdata"
+        <<count::little-16, entries::binary>> = binary_part(data, at, byte_size(data) - at)
+
+        for <<tag::little-16, _::16, 1::little-32,
+              value::little-32 <- binary_part(entries, 0, count * 12)>>,
+            into: %{},
+            do: {tag, value}
+      end
+    end
+
+    assert [%{256 => 16, 257 => 2, 259 => 4, 262 => 0, 273 => 8, 279 => 7}] = tags.("/K -1")
+    assert [%{262 => 1}] = tags.("/K -1 /BlackIs1 true")
+    # Rows without a mark between them, which TIFF readers would not find.
+    assert [] = tags.("/K 0")
+  end
 end

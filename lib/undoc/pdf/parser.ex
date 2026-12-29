@@ -14,7 +14,7 @@ defmodule Undoc.Pdf.Parser do
   # table: this also opens files whose table is broken. Where an object is
   # defined twice the last one wins, which is how PDF updates work. Gives the
   # objects and the trailers.
-  def objects(binary, budget) do
+  def objects(binary, budget, password \\ nil) do
     {found, _end} =
       ~r/(?<![0-9])(\d{1,10})[\s\0]+(\d{1,5})[\s\0]+obj/
       |> Regex.scan(binary, return: :index)
@@ -35,7 +35,7 @@ defmodule Undoc.Pdf.Parser do
         for {_, _, {:stream, %{"Type" => {:name, "XRef"}} = dict, _}} <- found, do: dict
 
     plain = Map.new(found, fn {number, _, object} -> {number, object} end)
-    key = Crypt.key(trailers, &resolve(&1, plain))
+    key = Crypt.key(trailers, &resolve(&1, plain), password)
 
     objects =
       Enum.reduce(found, %{}, fn {number, generation, object}, objects ->

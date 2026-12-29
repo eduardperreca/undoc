@@ -35,7 +35,7 @@ iex> IO.puts(markdown)
 
 ```elixir
 # mix.exs
-{:undoc, "~> 0.6"}
+{:undoc, "~> 0.7"}
 ```
 
 It needs Elixir 1.18 or later. [Floki](https://hex.pm/packages/floki) is the
@@ -98,7 +98,7 @@ config :arcana,
 | PDF | Text in reading order, columns included, with headings, paragraphs and tables |
 | DOCX | Headings, nested lists, tables, links, footnotes, equations as LaTeX |
 | PPTX | Titles, text, tables, chart data and speaker notes, slide by slide |
-| XLSX | One table per sheet, with dates as dates |
+| XLSX, XLS | One table per sheet, with dates as dates |
 | ODT, ODS, ODP | The same as Word, Excel and PowerPoint |
 | EML, MSG | The headers, the text, and the attachments it can read |
 | EPUB | Metadata and chapters |
@@ -141,13 +141,11 @@ Not here yet:
   more columns. The rest comes out as lines of text, and now and then a diagram
   is taken for a table.
 - **Every title in a PDF.** They are told from the text by a larger font, or by
-  bold and a number ("2.1 Setup"). A bold title without a number stays text.
+  bold and either a number ("2.1 Setup") or a paragraph right below. Other bold
+  lines stay text.
 - **Scanned PDFs.** There is no OCR: you get `reason: :no_text`. The `:images`
-  option takes one of yours, but not yet for scans in CCITT or JBIG2.
-- **PDFs that ask for a password.** Those that are encrypted but open without
-  one are read.
-- **CJK fonts that carry no Unicode map.**
-- `.xls`, audio, image captions, YouTube and other URLs.
+  option takes one of yours, but not yet for scans in JBIG2.
+- Audio, image captions, YouTube and other URLs.
 
 If you need those today and can ship a NIF,
 [xberg](https://hex.pm/packages/xberg) covers more formats.
@@ -155,3 +153,7 @@ If you need those today and can ship a NIF,
 ## License
 
 MIT. Ported from MarkItDown, Copyright (c) Microsoft Corporation, MIT.
+
+The tables for Chinese, Japanese and Korean fonts come from Adobe's
+[mapping resources](https://github.com/adobe-type-tools/mapping-resources-pdf),
+under the BSD license in `priv/LICENSE-Adobe.txt`.

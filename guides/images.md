@@ -79,8 +79,9 @@ Pixels that are not a JPEG count for `:max_size` in full: a page scanned in colo
 
 The function is not called for these, and the output is that of no option:
 
-- **PDF images** in CCITT (fax), JBIG2, JPEG 2000 or LZW, which `undoc` can't decode.
-  Black and white scans often use the first two. The same goes for pixels in CMYK or
+- **PDF images** in JBIG2, JPEG 2000 or LZW, which `undoc` can't decode. Some black
+  and white scans use the first. Those in CCITT (fax) are given as TIFF, but for a few
+  rare variants. The same goes for pixels in CMYK or
   spot colours, for images written inside the page content, and for indexed colours
   in some encrypted files.
 - **Drawings**: SVG, EMF and WMF.
