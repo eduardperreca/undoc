@@ -14,7 +14,7 @@ defmodule Undoc.Html do
              form header html main nav section summary p)
 
   def convert(html, opts) do
-    {:ok, document} = html |> Undoc.Text.decode() |> Floki.parse_document()
+    {:ok, document} = html |> Undoc.Text.decode(opts) |> Floki.parse_document()
     fun = opts[:image_text]
     document = if fun, do: answers(document, fun), else: document
 
@@ -31,6 +31,13 @@ defmodule Undoc.Html do
   # The text of an image, to go after it.
   def answer(""), do: []
   def answer(text), do: [{:raw, block(text)}]
+
+  # Word and LibreOffice split one bold phrase in many runs. Merged, they give **one phrase**.
+  def merge([{tag, [], a}, {tag, [], b} | rest]) when tag in ~w(strong em s),
+    do: merge([{tag, [], merge(a ++ b)} | rest])
+
+  def merge([node | rest]), do: [node | merge(rest)]
+  def merge([]), do: []
 
   defp answers(nodes, fun) do
     Enum.flat_map(nodes, fn

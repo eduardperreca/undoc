@@ -12,6 +12,14 @@ defmodule Undoc.Table do
     Enum.join([header, rule | body], "\n")
   end
 
+  # A table from rows as %{column => text}. Rows and columns with nothing in them are dropped: a stray cell in the
+  # corner of a sheet would otherwise give millions of empty ones.
+  def sparse(rows) do
+    rows = Enum.reject(rows, &(&1 == %{}))
+    columns = rows |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
+    rows |> Enum.map(fn row -> Enum.map(columns, &Map.get(row, &1, "")) end) |> render()
+  end
+
   defp row(cells, width) do
     cells = Enum.map(cells, &cell/1) ++ List.duplicate("", width - length(cells))
     "| " <> Enum.join(cells, " | ") <> " |"

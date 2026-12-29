@@ -71,7 +71,7 @@ defmodule Undoc.Docx do
   end
 
   defp nodes({_, _, children}, context) do
-    children |> Enum.flat_map(&node(&1, context)) |> lists() |> merge()
+    children |> Enum.flat_map(&node(&1, context)) |> lists() |> Html.merge()
   end
 
   defp node(text, _) when is_binary(text), do: []
@@ -160,13 +160,6 @@ defmodule Undoc.Docx do
 
   defp on?(nil), do: false
   defp on?(prop), do: attr(prop, "w:val") not in ~w(0 false none)
-
-  # Word splits one bold phrase in many runs. Merged, they give **one phrase**.
-  defp merge([{tag, [], a}, {tag, [], b} | rest]) when tag in ~w(strong em s),
-    do: merge([{tag, [], merge(a ++ b)} | rest])
-
-  defp merge([node | rest]), do: [node | merge(rest)]
-  defp merge([]), do: []
 
   # Word has no list element, only paragraphs with a level. Runs of them are
   # nested here. Numbering carries on after an interruption, as it does in Word.

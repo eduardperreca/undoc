@@ -22,7 +22,7 @@ defmodule Undoc.Xlsx do
     for sheet <- workbook |> child("sheets") |> children("sheet"),
         {"worksheet", path} <- [rels[attr(sheet, "r:id")]] do
       rows = zip |> Package.xml(path) |> child("sheetData") |> children("row")
-      "## #{attr(sheet, "name")}\n\n" <> (rows |> Enum.map(&row(&1, context)) |> table())
+      "## #{attr(sheet, "name")}\n\n" <> (rows |> Enum.map(&row(&1, context)) |> Table.sparse())
     end
     |> Enum.join("\n\n")
   end
@@ -112,13 +112,5 @@ defmodule Undoc.Xlsx do
       trunc(serial) == serial -> datetime |> NaiveDateTime.to_date() |> Date.to_string()
       true -> NaiveDateTime.to_string(datetime)
     end
-  end
-
-  # Rows and columns with nothing in them are dropped: a stray cell in the
-  # corner of a sheet would otherwise give millions of empty ones.
-  defp table(rows) do
-    rows = Enum.reject(rows, &(&1 == %{}))
-    columns = rows |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
-    rows |> Enum.map(fn row -> Enum.map(columns, &Map.get(row, &1, "")) end) |> Table.render()
   end
 end

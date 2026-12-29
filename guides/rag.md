@@ -8,7 +8,7 @@ its own.
 ## Keep the page number
 
 An answer is easier to trust when it says where it comes from.
-`Undoc.convert_pages/2` gives one item per PDF page or PowerPoint slide:
+`Undoc.convert_pages/2` gives one item per PDF page or slide:
 
 ```elixir
 {:ok, pages} = Undoc.convert_pages(binary)
@@ -48,7 +48,9 @@ config :arcana,
   file_parsers: %{
     ".docx" => Undoc.Arcana,
     ".pptx" => Undoc.Arcana,
-    ".xlsx" => Undoc.Arcana
+    ".xlsx" => Undoc.Arcana,
+    ".odt" => Undoc.Arcana,
+    ".eml" => Undoc.Arcana
   }
 ```
 

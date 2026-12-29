@@ -9,11 +9,12 @@ defmodule Undoc.Arcana do
         file_parsers: %{
           ".docx" => Undoc.Arcana,
           ".pptx" => Undoc.Arcana,
-          ".xlsx" => Undoc.Arcana
+          ".xlsx" => Undoc.Arcana,
+          ".odt" => Undoc.Arcana
         }
 
   It takes paths and binaries, so `Arcana.ingest_binary/2` works too. PDF pages
-  and PowerPoint slides are reported to Arcana, which stores `"page_start"` and
+  and slides are reported to Arcana, which stores `"page_start"` and
   `"page_end"` with each chunk.
 
   The options are those of `Undoc`: `{Undoc.Arcana, max_size: 50_000_000}`.
@@ -29,7 +30,7 @@ defmodule Undoc.Arcana do
 
   @doc false
   def parse(path_or_binary, opts) do
-    opts = Keyword.take(opts, [:format, :max_size, :images])
+    opts = Keyword.take(opts, [:format, :max_size, :images, :charset])
 
     if File.regular?(path_or_binary),
       do: parse_file(path_or_binary, opts),
@@ -38,7 +39,7 @@ defmodule Undoc.Arcana do
 
   # Other formats need the file name: a CSV looks like plain text.
   defp parse_file(path, opts) do
-    if String.downcase(Path.extname(path)) in [".pdf", ".pptx"] do
+    if String.downcase(Path.extname(path)) in [".pdf", ".pptx", ".odp"] do
       with {:ok, binary} <- File.read(path), do: parse_binary(binary, opts)
     else
       Undoc.convert_file(path, opts)

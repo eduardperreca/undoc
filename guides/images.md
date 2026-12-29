@@ -17,7 +17,7 @@ Undoc.convert_file("slides.pptx",
 )
 ```
 
-In Word, PowerPoint and EPUB files the text goes right after the image:
+In Word, PowerPoint, OpenDocument and EPUB files the text goes right after the image:
 
 ```markdown
 ![Sales by year](image2.png)

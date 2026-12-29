@@ -13,12 +13,12 @@ defmodule Undoc.MixProject do
       escript: [main_module: Undoc.CLI],
       dialyzer: [plt_local_path: "plts", plt_core_path: "plts"],
       description:
-        "Convert PDF, Word, PowerPoint, Excel, EPUB, HTML and more to Markdown for LLMs. " <>
+        "Convert PDF, Word, PowerPoint, Excel, OpenDocument, email, EPUB, HTML and more to Markdown. " <>
           "A pure Elixir port of Microsoft's MarkItDown: no Python, no NIFs.",
       package: [
         licenses: ["MIT"],
         links: %{"GitHub" => @source_url},
-        files: ~w(lib mix.exs README.md LICENSE CHANGELOG.md .formatter.exs)
+        files: ~w(lib priv/charsets.bin mix.exs README.md LICENSE CHANGELOG.md .formatter.exs)
       ],
       docs: [
         main: "Undoc",

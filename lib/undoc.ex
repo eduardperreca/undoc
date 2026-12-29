@@ -2,8 +2,8 @@ defmodule Undoc do
   @moduledoc """
   Converts documents to Markdown, for LLM prompts, RAG pipelines and search.
 
-  It reads PDF, Word, PowerPoint, Excel, EPUB, HTML and more, and keeps headings,
-  lists and tables. Everything runs in the BEAM: there is no Python, no NIF and
+  It reads PDF, Word, PowerPoint, Excel, OpenDocument, email, EPUB, HTML and more,
+  and keeps headings, lists and tables. Everything runs in the BEAM: there is no Python, no NIF and
   no external program.
 
       {:ok, markdown} = Undoc.convert_file("report.docx")
@@ -30,25 +30,46 @@ defmodule Undoc do
     * `:format` - skip detection and use this format.
     * `:max_size` - the most bytes a compressed file may expand to, 256 MiB by
       default. Files over the limit return an error with reason `:too_large`.
+    * `:charset` - the encoding of text that isn't Unicode and doesn't say what it
+      is, such as `"windows-1251"` or `"shift_jis"`. It is `"windows-1252"`, for
+      Western European languages, by default.
     * `:images` - a function that gives the text of an image, from OCR or from a
       model that describes pictures. See `t:image/0` and [Images and scans](images.md).
 
           Undoc.convert_file("scan.pdf", images: fn image -> MyApp.OCR.read(image.data) end)
   """
 
-  alias Undoc.{Csv, Docx, Epub, Feed, Html, Images, Notebook, Pdf, Pptx, Text, Xlsx, Zip}
+  alias Undoc.{Charset, Csv, Docx, Eml, Epub, Feed, Html, Images, Msg, Notebook, Odf, Ole}
+  alias Undoc.{Pdf, Pptx, Text, Xlsx, Zip}
 
   @typedoc """
   The format of a document. `:feed` is RSS or Atom, `:csv` includes TSV, `:ipynb`
-  is a Jupyter notebook, and `:text` is plain text, JSON or XML, kept as it is.
+  is a Jupyter notebook, `:msg` is an Outlook message, `:eml` any other email, and
+  `:text` is plain text, JSON or XML, kept as it is.
   """
   @type format ::
-          :pdf | :docx | :pptx | :xlsx | :epub | :html | :feed | :csv | :ipynb | :zip | :text
+          :pdf
+          | :docx
+          | :pptx
+          | :xlsx
+          | :odt
+          | :ods
+          | :odp
+          | :eml
+          | :msg
+          | :epub
+          | :html
+          | :feed
+          | :csv
+          | :ipynb
+          | :zip
+          | :text
 
   @typedoc "See the options in the module documentation."
   @type option ::
           {:format, format}
           | {:max_size, pos_integer}
+          | {:charset, String.t()}
           | {:images, (image -> String.t() | nil)}
 
   @typedoc """
@@ -64,6 +85,9 @@ defmodule Undoc do
     docx: Docx,
     pptx: Pptx,
     xlsx: Xlsx,
+    odt: Odf,
+    ods: Odf,
+    odp: Odf,
     epub: Epub,
     html: Html,
     feed: Feed,
@@ -71,6 +95,9 @@ defmodule Undoc do
     ipynb: Notebook,
     text: Text
   }
+  # Formats that hold other files.
+  @mail %{eml: Eml, msg: Msg}
+  @containers [:zip, :eml, :msg]
 
   @doc """
   Reads the file at `path` and converts it.
@@ -86,6 +113,8 @@ defmodule Undoc do
   """
   @spec convert_file(Path.t(), [option]) :: {:ok, String.t()} | {:error, Undoc.Error.t()}
   def convert_file(path, opts \\ []) do
+    opts = options!(opts)
+
     case File.read(path) do
       {:ok, binary} -> convert_named(binary, path, opts)
       {:error, reason} -> {:error, %Undoc.Error{reason: reason}}
@@ -99,13 +128,14 @@ defmodule Undoc do
   that way, so pass `format: :csv`.
   """
   @spec convert(binary, [option]) :: {:ok, String.t()} | {:error, Undoc.Error.t()}
-  def convert(binary, opts \\ []) when is_binary(binary), do: convert_named(binary, "", opts)
+  def convert(binary, opts \\ []) when is_binary(binary),
+    do: convert_named(binary, "", options!(opts))
 
   @doc """
   Converts a document held in memory page by page, to cite the page a passage
   comes from.
 
-  The list has one item per PDF page or PowerPoint slide, blank ones included.
+  The list has one item per PDF page or slide, blank ones included.
   Other formats have no pages and give a single item.
 
       {:ok, pages} = Undoc.convert_pages(binary)
@@ -113,8 +143,8 @@ defmodule Undoc do
   """
   @spec convert_pages(binary, [option]) :: {:ok, [String.t()]} | {:error, Undoc.Error.t()}
   def convert_pages(binary, opts \\ []) when is_binary(binary) do
-    attempt(binary, "", opts, fn format, opts ->
-      pages = if format in [:pdf, :pptx], do: @converters[format].pages(binary, opts)
+    attempt(binary, "", options!(opts), fn format, opts ->
+      pages = if format in [:pdf, :pptx, :odp], do: @converters[format].pages(binary, opts)
       Enum.map(pages || [run(binary, format, opts)], &String.trim/1)
     end)
   end
@@ -130,6 +160,18 @@ defmodule Undoc do
   defp bang({:ok, markdown}), do: markdown
   defp bang({:error, error}), do: raise(error)
 
+  # A mistake in the options is a bug of the caller, so it raises.
+  defp options!(opts) do
+    opts = Keyword.validate!(opts, [:format, :images, :charset, max_size: @max_size])
+
+    if label = opts[:charset] do
+      name = Charset.name(label) || raise ArgumentError, "unknown charset: #{inspect(label)}"
+      Keyword.put(opts, :charset, name)
+    else
+      opts
+    end
+  end
+
   # Documents are untrusted input. A converter that trips over a malformed one
   # returns an error instead of taking the caller down.
   defp convert_named(binary, name, opts) do
@@ -139,22 +181,18 @@ defmodule Undoc do
   end
 
   defp attempt(binary, name, opts, convert) do
-    opts = Keyword.validate!(opts, [:format, :images, max_size: @max_size])
+    format = opts[:format] || detect(binary, name, opts)
 
-    try do
-      format = opts[:format] || detect(binary, name, opts)
-
-      # Each file in an archive has images of its own.
-      if format == :zip,
-        do: {:ok, convert.(format, opts)},
-        else: {:ok, Images.remember(opts, &convert.(format, &1))}
-    rescue
-      error in Undoc.Error -> {:error, error}
-      error -> {:error, %Undoc.Error{reason: {:malformed, error}}}
-    catch
-      :throw, %Undoc.Error{} = error -> {:error, error}
-      _kind, reason -> {:error, %Undoc.Error{reason: {:malformed, reason}}}
-    end
+    # Each file in an archive has images of its own.
+    if format in @containers,
+      do: {:ok, convert.(format, opts)},
+      else: {:ok, Images.remember(opts, &convert.(format, &1))}
+  rescue
+    error in Undoc.Error -> {:error, error}
+    error -> {:error, %Undoc.Error{reason: {:malformed, error}}}
+  catch
+    :throw, %Undoc.Error{} = error -> {:error, error}
+    _kind, reason -> {:error, %Undoc.Error{reason: {:malformed, reason}}}
   end
 
   defp run(binary, :zip, opts) do
@@ -163,9 +201,17 @@ defmodule Undoc do
     zip
     |> Zip.names()
     |> Enum.reject(&(String.ends_with?(&1, "/") or String.starts_with?(&1, "__MACOSX/")))
-    |> Enum.map(&convert_entry(zip, &1, opts))
+    |> Enum.map(&convert_entry(&1, fn -> Zip.read!(zip, &1) end, opts))
     |> Enum.reject(&(&1 == ""))
     |> Enum.join("\n\n")
+  end
+
+  # The attachments follow the message, as the files in an archive do.
+  defp run(binary, format, opts) when is_map_key(@mail, format) do
+    {markdown, files} = @mail[format].read(binary, opts)
+    files = if opts[:inside?], do: [], else: files
+    files = for {name, data} <- files, do: convert_entry(name, fn -> data end, opts)
+    Enum.join([markdown | Enum.reject(files, &(&1 == ""))], "\n\n")
   end
 
   defp run(binary, format, opts) do
@@ -176,10 +222,12 @@ defmodule Undoc do
   end
 
   # Files that can't be converted are left out, like MarkItDown does. Archives
-  # inside archives are too: recursing into them is how zip bombs multiply. An
-  # `:images` function that fails is no reason to leave a file out.
-  defp convert_entry(zip, name, opts) do
-    binary = Zip.read!(zip, name)
+  # inside archives are too: recursing into them is how zip bombs multiply. Mail
+  # in an archive or in other mail is read without its attachments. An `:images`
+  # function that fails is no reason to leave a file out.
+  defp convert_entry(name, read, opts) do
+    binary = read.()
+    opts = Keyword.put(opts, :inside?, true)
 
     with format when format != :zip <- detect(binary, name, opts),
          {:ok, markdown} <- convert_named(binary, name, Keyword.put(opts, :format, format)) do
@@ -202,16 +250,38 @@ defmodule Undoc do
       "ppt/presentation.xml" in names -> :pptx
       "xl/workbook.xml" in names -> :xlsx
       "META-INF/container.xml" in names -> :epub
+      "mimetype" in names and "content.xml" in names -> open_document(binary, opts)
       true -> :zip
     end
   end
 
-  defp detect(binary, name, _opts) do
+  defp detect(<<0xD0CF11E0A1B11AE1::64, _::binary>> = binary, _name, _opts) do
+    names = binary |> Ole.open() |> Ole.names()
+
+    cond do
+      "__properties_version1.0" in names -> :msg
+      # Word, Excel and PowerPoint files with a password.
+      "EncryptedPackage" in names -> raise Undoc.Error, reason: :encrypted
+      true -> raise Undoc.Error, reason: :unsupported_format
+    end
+  end
+
+  defp detect(binary, name, opts) do
     case name |> Path.extname() |> String.downcase() do
       ext when ext in ~w(.html .htm .xhtml) -> :html
       ext when ext in ~w(.csv .tsv) -> :csv
       ".ipynb" -> :ipynb
-      _ -> binary |> Text.decode() |> sniff()
+      ".eml" -> :eml
+      _ -> binary |> Text.decode(opts) |> sniff()
+    end
+  end
+
+  defp open_document(binary, opts) do
+    case binary |> Zip.open(opts[:max_size]) |> Zip.read("mimetype") do
+      "application/vnd.oasis.opendocument.text" <> _ -> :odt
+      "application/vnd.oasis.opendocument.spreadsheet" <> _ -> :ods
+      "application/vnd.oasis.opendocument.presentation" <> _ -> :odp
+      _ -> :zip
     end
   end
 
@@ -222,6 +292,7 @@ defmodule Undoc do
       start =~ ~r/\A<(!doctype html|html)\b/i -> :html
       start =~ ~r/\A(<\?xml.*?\?>)?\s*(<!--.*?-->\s*)*<(rss|feed)\b/s -> :feed
       start =~ ~r/\A{.*"(cells|nbformat)"\s*:/s -> :ipynb
+      text |> binary_part(0, min(byte_size(text), 65_536)) |> Eml.message?() -> :eml
       true -> :text
     end
   end

@@ -11,7 +11,7 @@ defmodule Undoc.Xml do
     prefixes? = Keyword.get(opts, :prefixes, false)
 
     result =
-      :xmerl_sax_parser.stream(binary, [
+      :xmerl_sax_parser.stream(unicode(binary), [
         :disallow_entities,
         :skip_external_dtd,
         event_fun: fn event, _location, stack -> event(event, stack, prefixes?) end,
@@ -21,6 +21,16 @@ defmodule Undoc.Xml do
     case result do
       {:ok, [{nil, [], children}], _rest} -> Enum.find(children, &is_tuple/1)
       _ -> raise Undoc.Error, reason: {:malformed, :xml}
+    end
+  end
+
+  # The parser knows Unicode and Latin-1 only.
+  defp unicode(binary) do
+    if name = Undoc.Text.declared(binary) do
+      [_declaration, body] = :binary.split(binary, "?>")
+      Undoc.Charset.decode(body, name)
+    else
+      binary
     end
   end
 

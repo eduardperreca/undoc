@@ -535,6 +535,37 @@ defmodule UndocTest do
            ) == "café"
   end
 
+  test "text in other charsets" do
+    assert Undoc.convert!(<<0x93, "hi", 0x94, " ", 0x80, "5">>) == "“hi” €5"
+
+    for {charset, bytes, text} <- [
+          {"windows-1251", "CFF0E8E2E5F2", "Привет"},
+          {"Shift_JIS", "93FA967B8CEA20B1", "日本語 ｱ"},
+          {"euc-jp", "C6FCCBDCB8EC", "日本語"},
+          {"gb2312", "D6D0CEC4", "中文"},
+          {"big5", "A4A4A4E5", "中文"},
+          {"euc-kr", "C7D1B1B9", "한국"}
+        ] do
+      bytes = Base.decode16!(bytes)
+      assert Undoc.convert!(bytes, charset: charset) == text
+
+      page = ~s(<html><head><meta charset="#{charset}"></head><body>#{bytes}</body></html>)
+      assert Undoc.convert!(page) == text
+    end
+
+    # Its escape sequences give it away.
+    assert Undoc.convert!("\e$BF|K\\8l\e(B ok") == "日本語 ok"
+    # Unicode doesn't need the option, and the option doesn't spoil it.
+    assert Undoc.convert!("café", charset: "windows-1251") == "café"
+
+    feed =
+      ~s(<?xml version="1.0" encoding="windows-1251"?><rss><channel><title>\xCF\xF0</title></channel></rss>)
+
+    assert Undoc.convert!(feed) == "# Пр"
+
+    assert_raise ArgumentError, ~r/unknown charset/, fn -> Undoc.convert("a", charset: "nope") end
+  end
+
   describe "untrusted input" do
     test "zip entries are converted, nested archives and unknown files are left out" do
       files = [
