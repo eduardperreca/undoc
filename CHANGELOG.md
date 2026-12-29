@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0
+
+- Excel files from before 2007 (`.xls`).
+- A `:password` option for PDFs that ask for one.
+- Chinese, Japanese and Korean PDFs whose fonts carry no Unicode map are read.
+- Scans compressed like a fax (CCITT) go to the `:images` function, as TIFF.
+- In PDFs, a bold line right above a paragraph is a heading also without a number.
+- Large spreadsheets convert about three times faster, and all XML files are read
+  with a new parser that takes less time. `undoc` no longer needs `xmerl`.
+
 ## 0.6.0
 
 - OpenDocument text, sheets and slides (`.odt`, `.ods`, `.odp`), with footnotes,

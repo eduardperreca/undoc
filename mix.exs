@@ -1,7 +1,7 @@
 defmodule Undoc.MixProject do
   use Mix.Project
 
-  @version "0.6.0"
+  @version "0.7.0"
   @source_url "https://github.com/eduardperreca/undoc"
 
   def project do
@@ -18,7 +18,8 @@ defmodule Undoc.MixProject do
       package: [
         licenses: ["MIT"],
         links: %{"GitHub" => @source_url},
-        files: ~w(lib priv/charsets.bin mix.exs README.md LICENSE CHANGELOG.md .formatter.exs)
+        files:
+          ~w(lib priv/charsets.bin priv/cids.bin priv/LICENSE-Adobe.txt mix.exs README.md LICENSE CHANGELOG.md .formatter.exs)
       ],
       docs: [
         main: "Undoc",
@@ -40,7 +41,7 @@ defmodule Undoc.MixProject do
     ]
   end
 
-  def application, do: [extra_applications: [:crypto, :xmerl]]
+  def application, do: [extra_applications: [:crypto]]
 
   defp deps do
     [

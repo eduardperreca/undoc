@@ -5,8 +5,8 @@ defmodule Undoc.Package do
   import Undoc.Xml, only: [attr: 2, children: 2]
   alias Undoc.{Xml, Zip}
 
-  def xml(zip, name) do
-    with binary when is_binary(binary) <- Zip.read(zip, name), do: Xml.parse(binary)
+  def xml(zip, name, opts \\ []) do
+    with binary when is_binary(binary) <- Zip.read(zip, name), do: Xml.parse(binary, opts)
   end
 
   # Relationships of a part: %{"rId1" => {"image", "word/media/image1.png"}}

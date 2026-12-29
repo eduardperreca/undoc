@@ -30,7 +30,7 @@ defmodule Undoc.Arcana do
 
   @doc false
   def parse(path_or_binary, opts) do
-    opts = Keyword.take(opts, [:format, :max_size, :images, :charset])
+    opts = Keyword.take(opts, [:format, :max_size, :images, :charset, :password])
 
     if File.regular?(path_or_binary),
       do: parse_file(path_or_binary, opts),

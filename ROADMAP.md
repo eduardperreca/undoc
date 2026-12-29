@@ -24,12 +24,17 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 - [x] Outlook messages (`.msg`) and `.eml`
 - [x] Text files that are not UTF-8
 
-## 0.7: old and large files
+## 0.7: old and large files (done)
 
-- [ ] Excel 97 (`.xls`)
-- [ ] Faster large spreadsheets
-- [ ] Chinese and Japanese PDF fonts that rely on predefined encodings
-- [ ] A `:password` option for encrypted PDFs
+- [x] Excel 97 (`.xls`)
+- [x] Faster large spreadsheets
+- [x] Chinese and Japanese PDF fonts that rely on predefined encodings
+- [x] A `:password` option for encrypted PDFs
+- [x] Scans in CCITT for the `:images` function
+
+## Later
+
+- [ ] Scans in JBIG2, which needs a decoder
 
 ## 1.0
 

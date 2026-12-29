@@ -189,6 +189,61 @@ defmodule UndocTest do
              "## S\n\n| h |  |  |  |\n| --- | --- | --- | --- |\n| 2025-01-01 | 2025-01-01 18:00:00 | TRUE | 1.5 |"
   end
 
+  describe "xls" do
+    test "cells, dates and strings that go on over many records" do
+      # The same content as MarkItDown's xlsx.
+      assert fixture("test.xls") =~ "## Sheet1\n\n| Alpha | Beta | Gamma | Delta |"
+
+      markdown = fixture("strings.xls")
+
+      assert markdown =~
+               "| ciao | 日本 | 1 | 2.5 | -3 | 0.07 | 123456789.25 | TRUE |\n" <>
+                 "| --- | --- | --- | --- | --- | --- | --- | --- |\n| 2024-05-06 |"
+
+      for i <- 1..399 do
+        text = String.trim("#{if rem(i, 3) == 0, do: "漢", else: "è"}string #{i} #{x(rem(i, 50))}")
+        assert markdown =~ "\n| #{text} | #{i} |"
+      end
+    end
+
+    test "damaged ones return" do
+      file = File.read!("test/fixtures/strings.xls")
+
+      for at <- 0..(byte_size(file) - 4)//199 do
+        <<before::binary-size(^at), _::32, rest::binary>> = file
+        assert {tag, _} = Undoc.convert(<<before::binary, -1::32, rest::binary>>)
+        assert tag in [:ok, :error]
+      end
+    end
+
+    defp x(n), do: String.duplicate("x", n)
+  end
+
+  test "xml that isn't well formed, and what the parser has to know" do
+    alias Undoc.Xml
+
+    assert Xml.parse(
+             "<?xml version='1.0'?><!DOCTYPE a><!-- < --><p:a x:b = 'c&amp;\"'>1 &lt;&#x41;&#66;<![CDATA[<&]]><c/></p:a >"
+           ) ==
+             {"a", [{"x:b", "c&\""}], ["1 <AB", "<&", {"c", [], []}]}
+
+    for bad <- [
+          "",
+          "<a>",
+          "<a></b>",
+          "</a>",
+          "<a b></a>",
+          "<a b=c/>",
+          "<a b='c/>",
+          "<a>&x;</a>",
+          "<a>&#0;</a>",
+          "< a/>",
+          "<!DOCTYPE a [<!ENTITY x 'y'>]><a/>"
+        ] do
+      assert_raise Undoc.Error, fn -> Xml.parse(bad) end
+    end
+  end
+
   describe "pdf" do
     test "spaces, lines and paragraphs come from positions" do
       content =
@@ -390,6 +445,51 @@ defmodule UndocTest do
 
       path = "test/fixtures/encrypted_password.pdf"
       assert {:error, %{reason: :encrypted}} = Undoc.convert_file(path)
+    end
+
+    test "files with a password open with that of the user or of the owner" do
+      for name <- ~w(rc4_40 aes_128 aes_256), path = "test/fixtures/password_#{name}.pdf" do
+        for password <- ["ségreto", "padrone"] do
+          assert Undoc.convert_file!(path, password: password) =~ "Encrypted"
+        end
+
+        assert {:error, %{reason: :encrypted}} = Undoc.convert_file(path)
+        assert {:error, %{reason: :encrypted}} = Undoc.convert_file(path, password: "no")
+      end
+    end
+
+    test "Chinese, Japanese and Korean fonts that rely on a known encoding" do
+      for {encoding, ordering, codes, text} <- [
+            {"90ms-RKSJ-H", "Japan1", "93FA967B8CEA20414243", "日本語 ABC"},
+            {"H", "Japan1", "467C4B5C386C", "日本語"},
+            {"EUC-H", "Japan1", "C6FCCBDCB8EC", "日本語"},
+            {"Identity-H", "Japan1", "0cd40e8a", "日本"},
+            {"UniGB-UCS2-H", "GB1", "4E2D6587", "中文"},
+            {"GBK-EUC-H", "GB1", "D6D0CEC4", "中文"},
+            {"ETen-B5-H", "CNS1", "A4A4A4E5", "中文"},
+            {"KSCms-UHC-H", "Korea1", "C7D1B1B9", "한국"}
+          ] do
+        font =
+          "<< /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /#{encoding} /DescendantFonts [<< " <>
+            "/CIDSystemInfo << /Ordering (#{ordering}) >> /W [231 632 500] >>] >>"
+
+        assert Undoc.convert!(pdf_page("BT /F1 12 Tf 50 700 Td <#{codes}> Tj ET", font)) == text
+      end
+    end
+
+    test "a bold line right above a paragraph is a title, a label isn't" do
+      page = fn below ->
+        lines =
+          for {line, i} <- Enum.with_index(below), into: "", do: text(50, 687 - i * 13, line)
+
+        page = pdf_page("BT /F2 10 Tf 50 700 Td (Purpose of form) Tj ET\n" <> lines)
+        font = "/F2 << /Subtype /Type1 /BaseFont /Helvetica-Bold >>"
+        Undoc.convert!(String.replace(page, "/F1 4 0 R", "/F1 4 0 R " <> font))
+      end
+
+      sentence = "This is a paragraph with enough words to be the text of a section."
+      assert page.([sentence, sentence]) =~ ~r/\A#+ Purpose of form\n\nThis/
+      assert page.(["12 Main Street", "Springfield"]) =~ ~r/\APurpose of form\n/
     end
 
     test "text outside the visible page is left out" do

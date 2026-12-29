@@ -33,6 +33,8 @@ defmodule Undoc do
     * `:charset` - the encoding of text that isn't Unicode and doesn't say what it
       is, such as `"windows-1251"` or `"shift_jis"`. It is `"windows-1252"`, for
       Western European languages, by default.
+    * `:password` - the password of a PDF that asks for one, the one to open it or
+      the one of its owner.
     * `:images` - a function that gives the text of an image, from OCR or from a
       model that describes pictures. See `t:image/0` and [Images and scans](images.md).
 
@@ -40,7 +42,7 @@ defmodule Undoc do
   """
 
   alias Undoc.{Charset, Csv, Docx, Eml, Epub, Feed, Html, Images, Msg, Notebook, Odf, Ole}
-  alias Undoc.{Pdf, Pptx, Text, Xlsx, Zip}
+  alias Undoc.{Pdf, Pptx, Text, Xls, Xlsx, Zip}
 
   @typedoc """
   The format of a document. `:feed` is RSS or Atom, `:csv` includes TSV, `:ipynb`
@@ -52,6 +54,7 @@ defmodule Undoc do
           | :docx
           | :pptx
           | :xlsx
+          | :xls
           | :odt
           | :ods
           | :odp
@@ -70,6 +73,7 @@ defmodule Undoc do
           {:format, format}
           | {:max_size, pos_integer}
           | {:charset, String.t()}
+          | {:password, String.t()}
           | {:images, (image -> String.t() | nil)}
 
   @typedoc """
@@ -85,6 +89,7 @@ defmodule Undoc do
     docx: Docx,
     pptx: Pptx,
     xlsx: Xlsx,
+    xls: Xls,
     odt: Odf,
     ods: Odf,
     odp: Odf,
@@ -162,7 +167,7 @@ defmodule Undoc do
 
   # A mistake in the options is a bug of the caller, so it raises.
   defp options!(opts) do
-    opts = Keyword.validate!(opts, [:format, :images, :charset, max_size: @max_size])
+    opts = Keyword.validate!(opts, [:format, :images, :charset, :password, max_size: @max_size])
 
     if label = opts[:charset] do
       name = Charset.name(label) || raise ArgumentError, "unknown charset: #{inspect(label)}"
@@ -260,6 +265,7 @@ defmodule Undoc do
 
     cond do
       "__properties_version1.0" in names -> :msg
+      "Workbook" in names or "Book" in names -> :xls
       # Word, Excel and PowerPoint files with a password.
       "EncryptedPackage" in names -> raise Undoc.Error, reason: :encrypted
       true -> raise Undoc.Error, reason: :unsupported_format
