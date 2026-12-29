@@ -65,7 +65,29 @@ defmodule Undoc.Pdf.Font do
     "ffi" => "ffi",
     "ffl" => "ffl",
     "infinity" => "∞",
-    "notequal" => "≠"
+    "notequal" => "≠",
+    "dotaccent" => "˙",
+    "hungarumlaut" => "˝",
+    "ogonek" => "˛",
+    "dcroat" => "đ",
+    "Dcroat" => "Đ"
+  }
+  # "Tcommaaccent" is a T with this mark.
+  @accents %{
+    "grave" => 0x300,
+    "acute" => 0x301,
+    "circumflex" => 0x302,
+    "tilde" => 0x303,
+    "macron" => 0x304,
+    "breve" => 0x306,
+    "dotaccent" => 0x307,
+    "dieresis" => 0x308,
+    "ring" => 0x30A,
+    "hungarumlaut" => 0x30B,
+    "caron" => 0x30C,
+    "commaaccent" => 0x327,
+    "cedilla" => 0x327,
+    "ogonek" => 0x328
   }
   @greek Enum.zip(
            ~w(alpha beta gamma delta epsilon epsilon1 zeta eta theta theta1 iota kappa lambda mu nu
@@ -98,7 +120,9 @@ defmodule Undoc.Pdf.Font do
             [128] ++ Enum.to_list(130..140) ++ [142] ++ Enum.to_list(145..156) ++ [158, 159],
             ~w(€ ‚ ƒ „ … † ‡ ˆ ‰ Š ‹ Œ Ž ‘ ’ “ ” • – — ˜ ™ š › œ ž Ÿ)
           )
+  # The codes that Windows-1252 leaves empty are bullets.
   @winansi Map.new(Enum.concat(32..126, 160..255), &{&1, <<&1::utf8>>})
+           |> Map.merge(Map.new([127, 129, 141, 143, 144, 157], &{&1, "•"}))
            |> Map.merge(Map.new(@cp1252))
 
   # Mac Roman and Adobe's StandardEncoding, from code 128 up. "." is unused.
@@ -114,10 +138,13 @@ defmodule Undoc.Pdf.Font do
             |> Map.merge(%{39 => "’", 96 => "‘"})
             |> Map.merge(
               ~w(¡ ¢ £ ⁄ ¥ ƒ § ¤ ' “ « ‹ › fi fl . – † ‡ · . ¶ • ‚ „ ” » … ‰ . ¿)
-              |> Enum.with_index(161)
-              |> Map.new()
+              |> Enum.zip(161..191)
+              |> Map.new(fn {char, code} -> {code, char} end)
               |> Map.drop([176, 181, 190])
             )
+            |> Map.merge(%{193 => "`", 194 => "´", 195 => "ˆ", 196 => "˜", 197 => "¯"})
+            |> Map.merge(%{198 => "˘", 199 => "˙", 200 => "¨", 202 => "˚", 203 => "¸"})
+            |> Map.merge(%{205 => "˝", 206 => "˛", 207 => "ˇ", 227 => "ª", 235 => "º"})
             |> Map.merge(%{208 => "—", 225 => "Æ", 232 => "Ł", 233 => "Ø", 234 => "Œ"})
             |> Map.merge(%{
               241 => "æ",
@@ -127,6 +154,38 @@ defmodule Undoc.Pdf.Font do
               250 => "œ",
               251 => "ß"
             })
+
+  # The two standard fonts that have signs in place of letters. "_" is unused.
+  signs = fn low, high ->
+    Enum.zip(Enum.concat(33..126, 161..255), String.split(low) ++ String.split(high))
+    |> Enum.reject(fn {code, char} -> char == "_" and code != 95 end)
+    |> Map.new()
+    |> Map.put(32, " ")
+  end
+
+  @symbol signs.(
+            """
+            ! ∀ # ∃ % & ∋ ( ) ∗ + , − . / 0 1 2 3 4 5 6 7 8 9 : ; < = > ? ≅ Α Β Χ Δ Ε Φ Γ Η Ι ϑ Κ Λ
+            Μ Ν Ο Π Θ Ρ Σ Τ Υ ς Ω Ξ Ψ Ζ [ ∴ ] ⊥ _ _ α β χ δ ε φ γ η ι ϕ κ λ μ ν ο π θ ρ σ τ υ ϖ ω ξ ψ
+            ζ { | } ∼
+            """,
+            """
+            ϒ ′ ≤ ⁄ ∞ ƒ ♣ ♦ ♥ ♠ ↔ ← ↑ → ↓ ° ± ″ ≥ × ∝ ∂ • ÷ ≠ ≡ ≈ … _ _ ↵ ℵ ℑ ℜ ℘ ⊗ ⊕ ∅ ∩ ∪ ⊃ ⊇ ⊄ ⊂ ⊆
+            ∈ ∉ ∠ ∇ ® © ™ ∏ √ ⋅ ¬ ∧ ∨ ⇔ ⇐ ⇑ ⇒ ⇓ ◊ 〈 ® © ™ ∑ _ _ _ _ _ _ _ _ _ _ _ 〉 ∫
+            """
+          )
+  @dingbats signs.(
+              """
+              ✁ ✂ ✃ ✄ ☎ ✆ ✇ ✈ ✉ ☛ ☞ ✌ ✍ ✎ ✏ ✐ ✑ ✒ ✓ ✔ ✕ ✖ ✗ ✘ ✙ ✚ ✛ ✜ ✝ ✞ ✟ ✠ ✡ ✢ ✣ ✤ ✥ ✦ ✧ ★ ✩ ✪
+              ✫ ✬ ✭ ✮ ✯ ✰ ✱ ✲ ✳ ✴ ✵ ✶ ✷ ✸ ✹ ✺ ✻ ✼ ✽ ✾ ✿ ❀ ❁ ❂ ❃ ❄ ❅ ❆ ❇ ❈ ❉ ❊ ❋ ● ❍ ■ ❏ ❐ ❑ ❒ ▲ ▼ ◆ ❖
+              ◗ ❘ ❙ ❚ ❛ ❜ ❝ ❞
+              """,
+              """
+              ❡ ❢ ❣ ❤ ❥ ❦ ❧ ♣ ♦ ♥ ♠ ① ② ③ ④ ⑤ ⑥ ⑦ ⑧ ⑨ ⑩ ❶ ❷ ❸ ❹ ❺ ❻ ❼ ❽ ❾ ❿ ➀ ➁ ➂ ➃ ➄ ➅ ➆ ➇ ➈ ➉ ➊
+              ➋ ➌ ➍ ➎ ➏ ➐ ➑ ➒ ➓ ➔ → ↔ ↕ ➘ ➙ ➚ ➛ ➜ ➝ ➞ ➟ ➠ ➡ ➢ ➣ ➤ ➥ ➦ ➧ ➨ ➩ ➪ ➫ ➬ ➭ ➮ ➯ _ ➱ ➲ ➳ ➴ ➵ ➶
+              ➷ ➸ ➹ ➺ ➻ ➼ ➽ ➾
+              """
+            )
 
   # Files may leave out the widths of the standard fonts. ASCII, in code order.
   @helvetica ~w(278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556
@@ -190,8 +249,8 @@ defmodule Undoc.Pdf.Font do
         }
 
       subtype ->
-        base = if cmap == %{}, do: built_in(dict, get, decode), else: @standard
-        chars = Map.merge(encoding(get.(dict["Encoding"]), base, get), cmap)
+        base = if cmap == %{}, do: built_in(dict, get, decode), else: standard(dict)
+        chars = dict["Encoding"] |> get.() |> encoding(base, get) |> Map.merge(cmap, &either/3)
         {widths, default} = widths(dict, get)
         # A Type 3 font has its own scale, usually far from a thousandth.
         scale = if subtype == {:name, "Type3"}, do: type3_scale(dict, get), else: 1
@@ -207,6 +266,11 @@ defmodule Undoc.Pdf.Font do
         }
     end
   end
+
+  # The map of the file knows better than the names of the glyphs, but some give
+  # the first letter alone for a ligature.
+  defp either(_code, "f" <> _ = named, "f") when named in ~w(ff fi fl ffi ffl), do: named
+  defp either(_code, _named, mapped), do: mapped
 
   # "Medi" is how the Times clone of LaTeX papers calls its bold, "CMBX" is
   # Computer Modern's.
@@ -268,9 +332,19 @@ defmodule Undoc.Pdf.Font do
       end
 
     if pairs in [nil, []],
-      do: @standard,
+      do: standard(dict),
       else: Map.new(pairs, fn {code, name} -> {code, glyph(name, code)} end)
   end
+
+  defp standard(%{"BaseFont" => {:name, name}}) do
+    cond do
+      name =~ ~r/\A([A-Z]{6}\+)?symbol/i -> @symbol
+      name =~ ~r/dingbats/i -> @dingbats
+      true -> @standard
+    end
+  end
+
+  defp standard(_dict), do: @standard
 
   # At the start of the file, before the encrypted part.
   defp type1_encoding(file) do
@@ -302,14 +376,39 @@ defmodule Undoc.Pdf.Font do
     # "a.sc" is a variant of "a", and "parenleftbig" of "parenleft".
     base = name |> String.split(".") |> hd() |> String.replace(~r/(?<=.)[bB]igg?\z/, "")
 
-    with nil <- @glyphs[base],
-         [_, hex] <- Regex.run(~r/\A(?:uni|u)([0-9A-F]{4,6})\z/, base),
-         text when is_binary(text) <- :unicode.characters_to_binary([String.to_integer(hex, 16)]) do
+    cond do
+      text = @glyphs[base] -> text
+      # Ligatures: "f_i"
+      base =~ ~r/._./ -> base |> String.split("_") |> Enum.map_join(&glyph(&1, code))
+      text = accented(base) || by_number(base) -> text
+      # "a65" for code 65: a made-up name, but the code is the letter.
+      name =~ ~r/\A[A-Za-z]#{code}\z/ and code in 33..126 -> <<code>>
+      true -> ""
+    end
+  end
+
+  defp accented(<<letter, accent::binary>>) when letter in ?A..?Z or letter in ?a..?z do
+    if mark = @accents[accent], do: String.normalize(<<letter, mark::utf8>>, :nfc)
+  end
+
+  defp accented(_name), do: nil
+
+  # "uni00E9", "uni00660069" for two characters, "u1F600"
+  defp by_number("uni" <> hex) when byte_size(hex) >= 4 and rem(byte_size(hex), 4) == 0,
+    do: characters(for <<code::binary-size(4) <- hex>>, do: code)
+
+  defp by_number("u" <> hex) when byte_size(hex) in 4..6, do: characters([hex])
+  defp by_number(_name), do: nil
+
+  defp characters(codes) do
+    codes = Enum.map(codes, &Integer.parse(&1, 16))
+
+    with true <- Enum.all?(codes, &match?({_, ""}, &1)),
+         text when is_binary(text) <-
+           codes |> Enum.map(&elem(&1, 0)) |> :unicode.characters_to_binary() do
       text
     else
-      text when is_binary(text) -> text
-      # "a65" for code 65: a made-up name, but the code is the letter.
-      _ -> if name =~ ~r/\A[A-Za-z]#{code}\z/ and code in 33..126, do: <<code>>, else: ""
+      _ -> nil
     end
   end
 
