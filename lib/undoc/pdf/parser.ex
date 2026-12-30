@@ -5,7 +5,7 @@ defmodule Undoc.Pdf.Parser do
   # and `{:stream, dict, bytes}` for objects that carry a stream.
 
   alias Undoc.{Budget, Zip}
-  alias Undoc.Pdf.{Crypt, Lzw}
+  alias Undoc.Pdf.{Crypt, Lzw, Predictor}
 
   @space [0, 9, 10, 12, 13, 32]
   @delimiters ~c"()<>[]{}/%"
@@ -125,7 +125,7 @@ defmodule Undoc.Pdf.Parser do
   # Object streams: many small objects compressed together.
   defp unpack(objects, {:stream, %{"Type" => {:name, "ObjStm"}} = dict, _} = stream, budget) do
     with %{"N" => count, "First" => first} when is_integer(count) and is_integer(first) <- dict,
-         data when byte_size(data) >= first <- decode(stream, budget) do
+         data when byte_size(data) >= first <- decode(stream, budget, &resolve(&1, objects)) do
       size = byte_size(data) - first
       numbers = data |> binary_part(0, first) |> tokens() |> Enum.chunk_every(2, 2, :discard)
       places = for [number, at] <- numbers, is_integer(at) and at in 0..size, do: {number, at}
@@ -146,23 +146,32 @@ defmodule Undoc.Pdf.Parser do
 
   defp unpack(objects, _object, _budget), do: objects
 
-  # The bytes of a stream after its filters, or "" for filters that hold images.
-  def decode({:stream, dict, data}, budget) do
-    data = if is_function(data), do: data.(), else: data
+  @predicted for name <- ~w(FlateDecode Fl LZWDecode LZW), do: {:name, name}
 
-    case List.wrap(dict["Filter"]) do
+  # The bytes of a stream after its filters, or "" for filters that hold images.
+  def decode({:stream, dict, data}, budget, get) do
+    data = if is_function(data), do: data.(), else: data
+    params = dict["DecodeParms"] |> get.() |> List.wrap() |> Stream.concat(Stream.cycle([nil]))
+
+    case dict["Filter"] |> get.() |> List.wrap() do
       [] ->
         Budget.spend(budget, :read, byte_size(data))
         data
 
       filters ->
         # What goes in counts if it is more: a filter can give nothing in the end.
-        Enum.reduce(filters, data, fn filter, data ->
-          out = filter(filter, data, Budget.left(budget))
-          Budget.spend(budget, :read, max(byte_size(data), byte_size(out)))
-          out
+        filters
+        |> Enum.zip(params)
+        |> Enum.reduce(data, fn {filter, params}, data ->
+          unpack_once(get.(filter), get.(params), data, budget, get)
         end)
     end
+  end
+
+  defp unpack_once(filter, params, data, budget, get) do
+    out = filter(filter, data, Budget.left(budget))
+    Budget.spend(budget, :read, max(byte_size(data), byte_size(out)))
+    if filter in @predicted, do: Predictor.undo(out, params, get), else: out
   end
 
   defp filter({:name, name}, data, left) when name in ["FlateDecode", "Fl"],

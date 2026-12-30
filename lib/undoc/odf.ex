@@ -268,13 +268,21 @@ defmodule Undoc.Odf do
             colspan = attr(cell, "table:number-columns-spanned") || "1"
             rowspan = attr(cell, "table:number-rows-spanned") || "1"
             td = {"td", [{"colspan", colspan}, {"rowspan", rowspan}], nodes(cell, context)}
-            List.duplicate(td, repeat(cell, "columns", most))
+            copies(td, repeat(cell, "columns", most), context)
           end
 
-        List.duplicate({"tr", [], Enum.concat(cells)}, repeat(row, "rows", most))
+        copies({"tr", [], Enum.concat(cells)}, repeat(row, "rows", most), context)
       end
 
     {"table", [], Enum.concat(rows)}
+  end
+
+  # Each copy counts for the limit: a few bytes can ask for 10,000 of a long text.
+  defp copies(node, 1, _context), do: [node]
+
+  defp copies(node, times, context) do
+    Budget.spend(context.zip.budget, :made, times * :erlang.external_size(node))
+    List.duplicate(node, times)
   end
 
   # Rows can be in groups, but those of a table in a cell are not of this one.

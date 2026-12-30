@@ -14,6 +14,28 @@ with other converters found:
 - Drawings that repeat the same labels are no longer tables.
 - The text between two tables no longer moves above the first one.
 
+From a review of all the code:
+
+- **Security.** Small files could keep a process busy for hours, or fill the memory past
+  `:max_size`: a Word paragraph of many bold pieces, an OpenDocument table that repeats
+  its cells, and `Undoc.chunks/2` on a paragraph that goes on over many pages.
+- HTML: words in tags with only a space between them (`<b>a</b> <i>b</i>`) were joined.
+  Highlighted code keeps its lines and indentation. Lists right inside other lists, and
+  tables with a form around their rows, are no longer lost. In a link around a title and
+  some text, the title is a heading.
+- Word: styles based on a heading are headings, and so are paragraphs with an outline
+  level. Links in notes go to the right place. Numbering goes on through content controls,
+  and rows that start further right have their cells in the right column.
+- Word, PowerPoint and Excel files whose parts have other names than the usual are read.
+- PDF: pages that are shown turned have headings, streams with a predictor or with a filter
+  given by reference are read, borders drawn as thin shapes make tables, and Greek and
+  Cyrillic letters of fonts that only name them are no longer lost.
+- PowerPoint charts with groups of categories have the whole name in each row.
+- CSV and TSV: a separator inside a name in quotes no longer counts, and a tab wins.
+- Notebooks: backticks inside a cell don't end its code.
+- Text in UTF-16 goes on after half a character, and mail dates without seconds or with
+  a one-digit hour are read.
+
 ## 0.11.0
 
 - `Undoc.Jido` is an action for Jido 2: an agent reads documents part by part, only in

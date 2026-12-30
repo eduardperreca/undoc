@@ -122,13 +122,18 @@ defmodule Undoc.Chunks do
 
   # A paragraph that goes on in the next page is one paragraph.
   defp join_pages(pages) do
-    pages |> Enum.reduce([], &join_page/2) |> Enum.reverse()
+    for block <- pages |> Enum.reduce([], &join_page/2) |> Enum.reverse() do
+      # The texts of the pages, from the last.
+      if is_list(block.text), do: %{block | text: text(block.text)}, else: block
+    end
   end
 
   defp join_page([%{kind: :text} = next | rest] = blocks, [%{kind: :text} = last | before] = done) do
-    if goes_on?(last.text, next.text) do
+    texts = List.wrap(last.text)
+
+    if goes_on?(hd(texts), next.text) do
       pages = last.pages.first..next.pages.last
-      Enum.reverse(rest, [%{last | text: last.text <> "\n" <> next.text, pages: pages} | before])
+      Enum.reverse(rest, [%{last | text: [next.text | texts], pages: pages} | before])
     else
       Enum.reverse(blocks, done)
     end
@@ -297,8 +302,8 @@ defmodule Undoc.Chunks do
   end
 
   # The headings that all of a chunk is under.
-  defp common([]), do: []
-  defp common(paths), do: Enum.reduce(paths, &common/2)
+  def common([]), do: []
+  def common(paths), do: Enum.reduce(paths, &common/2)
 
   defp common([same | a], [same | b]), do: [same | common(a, b)]
   defp common(_, _), do: []

@@ -108,18 +108,8 @@ if Code.ensure_loaded?(Jido.Action) do
     end
 
     defp convert(binary, file, opts) do
-      with {:error, error} <- Undoc.convert_pages(binary, format(file) ++ opts),
+      with {:error, error} <- Undoc.convert_pages(binary, file, opts),
            do: {:error, Exception.message(error)}
-    end
-
-    # The formats that can't be told from plain text by their content.
-    defp format(file) do
-      case file |> Path.extname() |> String.downcase() do
-        ext when ext in ~w(.csv .tsv) -> [format: :csv]
-        ext when ext in ~w(.html .htm .xhtml) -> [format: :html]
-        ".eml" -> [format: :eml]
-        _ -> []
-      end
     end
 
     # Only one page says nothing: formats without pages give a single one too.
@@ -134,9 +124,7 @@ if Code.ensure_loaded?(Jido.Action) do
       text = last.text <> "\n\n" <> chunk.text
 
       if String.length(text) <= @part_size do
-        headings =
-          for {a, a} <- Enum.take_while(Enum.zip(last.headings, chunk.headings), &same?/1), do: a
-
+        headings = Undoc.Chunks.common([last.headings, chunk.headings])
         [%{text: text, headings: headings, pages: join(last.pages, chunk.pages)} | rest]
       else
         [chunk | parts]
@@ -144,8 +132,6 @@ if Code.ensure_loaded?(Jido.Action) do
     end
 
     defp pack(chunk, []), do: [chunk]
-
-    defp same?({a, b}), do: a == b
 
     defp join(first.._//_, _..last//_), do: first..last
     defp join(nil, nil), do: nil

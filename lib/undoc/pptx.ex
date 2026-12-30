@@ -4,17 +4,16 @@ defmodule Undoc.Pptx do
   import Undoc.Xml, only: [attr: 2, children: 2, child: 2, find: 2, text_of: 1]
   alias Undoc.{Budget, Images, Package, Table, Zip}
 
-  @presentation "ppt/presentation.xml"
-
   def convert(binary, opts), do: binary |> pages(opts) |> Enum.join("\n\n")
 
   # One text per slide.
   def pages(binary, opts) do
     zip = Zip.open(binary, opts[:budget])
-    rels = Package.rels(zip, @presentation)
+    main = Package.main(zip, "ppt/presentation.xml")
+    rels = Package.rels(zip, main)
 
     zip
-    |> Package.xml(@presentation)
+    |> Package.xml(main)
     |> child("sldIdLst")
     |> children("sldId")
     |> Enum.map(&elem(rels[attr(&1, "r:id")], 1))
@@ -149,7 +148,10 @@ defmodule Undoc.Pptx do
     series = find(xml, "ser")
     title = xml |> child(["chart", "title"]) |> find("t") |> Enum.map_join(&text_of/1)
     columns = Enum.map(series, &points(child(&1, "val") || child(&1, "yVal")))
-    categories = series |> List.first() |> then(&points(child(&1, "cat") || child(&1, "xVal")))
+
+    categories =
+      series |> List.first() |> then(&categories(child(&1, "cat") || child(&1, "xVal")))
+
     indexes = [categories | columns] |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
     # Each series could have points of its own. An empty cell takes 16 bytes in memory.
     Budget.spend(budget, :made, 16 * length(indexes) * length(series))
@@ -160,6 +162,28 @@ defmodule Undoc.Pptx do
     heading = if title == "", do: "### Chart", else: "### Chart: " <> title
     "\n#{heading}\n\n#{Table.render([header | rows])}\n\n"
   end
+
+  # Categories can be in groups ("2024", then "Q1"): the first level is the innermost,
+  # and a name in the others goes on until the next one. More than a few levels are
+  # not a chart that anyone reads.
+  defp categories(node) do
+    case node |> find("lvl") |> Enum.take(5) |> Enum.map(&points/1) do
+      [] ->
+        points(node)
+
+      levels ->
+        indexes = levels |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
+        [inner | outer] = levels
+        outer = for level <- Enum.reverse(outer), do: carry(level, indexes)
+
+        for {i, names} <-
+              Enum.zip(indexes, Enum.zip_with(outer ++ [Enum.map(indexes, &inner[&1])], & &1)),
+            into: %{},
+            do: {i, names |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join(" ")}
+    end
+  end
+
+  defp carry(level, indexes), do: Enum.scan([nil | indexes], &Map.get(level, &1, &2)) |> tl()
 
   defp points(node) do
     for point <- find(node, "pt"), into: %{} do

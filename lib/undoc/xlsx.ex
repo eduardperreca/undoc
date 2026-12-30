@@ -4,18 +4,19 @@ defmodule Undoc.Xlsx do
   import Undoc.Xml, only: [attr: 2, children: 2, child: 2, text_of: 1]
   alias Undoc.{Package, Table, Zip}
 
-  @workbook "xl/workbook.xml"
   # Built-in number formats that show a date or a time.
   @date_formats Enum.concat([14..22, 27..36, 45..47, 50..58])
 
   def convert(binary, opts) do
     zip = Zip.open(binary, opts[:budget])
-    workbook = Package.xml(zip, @workbook)
-    rels = Package.rels(zip, @workbook)
+    main = Package.main(zip, "xl/workbook.xml")
+    workbook = Package.xml(zip, main)
+    rels = Package.rels(zip, main)
+    part = &Package.part(rels, &1, "xl/#{&1}.xml")
 
     context = %{
-      strings: strings(Package.xml(zip, "xl/sharedStrings.xml")),
-      dates: date_styles(Package.xml(zip, "xl/styles.xml")),
+      strings: strings(Package.xml(zip, part.("sharedStrings"))),
+      dates: date_styles(Package.xml(zip, part.("styles"))),
       epoch: epoch(workbook |> child("workbookPr") |> attr("date1904"))
     }
 

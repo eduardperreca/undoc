@@ -3,8 +3,17 @@ defmodule Undoc.Csv do
 
   def convert(binary, opts) do
     text = Undoc.Text.decode(binary, opts)
-    [first | _] = String.split(text, ["\n", "\r"], parts: 2)
-    <<separator>> = Enum.max_by([",", ";", "\t"], &length(String.split(first, &1)))
+    # Names in quotes can have any of the separators, and those of a TSV file, which
+    # has no quotes, can too: nobody writes a tab in a name.
+    start =
+      text |> binary_part(0, min(byte_size(text), 65_536)) |> String.replace(~r/"[^"]*"?/, "")
+
+    [first | _] = String.split(start, ["\n", "\r"], parts: 2)
+
+    separator =
+      if String.contains?(first, "\t"),
+        do: ?\t,
+        else: Enum.max_by(~c",;", &length(:binary.split(first, <<&1>>, [:global])))
 
     text |> field(separator, "", [], []) |> Undoc.Table.render()
   end

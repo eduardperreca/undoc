@@ -17,7 +17,7 @@ defmodule Undoc.Text do
     body = binary_part(binary, size, byte_size(binary) - size)
 
     cond do
-      size > 0 and encoding != :utf8 -> to_utf8(body, encoding)
+      size > 0 and encoding != :utf8 -> Charset.unicode(body, encoding)
       japanese?(body) -> Charset.decode(body, "iso2022jp")
       String.valid?(body, :fast_ascii) -> body
       true -> Charset.decode(body, declared(body) || opts[:charset] || "windows1252")
@@ -41,13 +41,6 @@ defmodule Undoc.Text do
       name
     else
       _ -> nil
-    end
-  end
-
-  defp to_utf8(body, encoding) do
-    case :unicode.characters_to_binary(body, encoding) do
-      text when is_binary(text) -> text
-      {_, text, _} -> text
     end
   end
 end

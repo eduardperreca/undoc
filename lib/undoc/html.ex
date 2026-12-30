@@ -17,16 +17,25 @@ defmodule Undoc.Html do
   # inside each other would take hours. What is deeper than this has only its text.
   @max_depth 200
 
+  # The parser drops the spaces between two tags, which part words and lines of code.
+  # With this character before them they are text like any other.
+  @kept "\uFFFF"
+
   def convert(html, opts) do
-    {:ok, document} = html |> Undoc.Text.decode(opts) |> Floki.parse_document()
+    html = html |> Undoc.Text.decode(opts) |> String.replace(~r/>\K(?=\s+<)/, @kept)
+    {:ok, document} = Floki.parse_document(html)
     document = shallow(document, @max_depth)
     fun = opts[:image_text]
     document = if fun, do: answers(document, fun), else: document
 
-    case Floki.find(document, "body") do
-      [{_, _, nodes} | _] -> render(nodes)
-      [] -> render(document)
-    end
+    nodes =
+      case Floki.find(document, "body") do
+        [{_, _, nodes} | _] -> nodes
+        [] -> document
+      end
+
+    # Attributes can have it too.
+    nodes |> render() |> String.replace(@kept, "")
   end
 
   def render(nodes) do
@@ -54,17 +63,21 @@ defmodule Undoc.Html do
   def answer(text), do: [{:raw, block(text)}]
 
   # Word and LibreOffice split one bold phrase in many runs. Merged, they give **one phrase**.
-  def merge([{tag, [], a}, {tag, [], b} | rest]) when tag in ~w(strong em s),
-    do: merge([{tag, [], merge(a ++ b)} | rest])
+  # All the neighbours at once: one by one would take the square of their number.
+  def merge([{tag, [], _}, {tag, [], _} | _] = nodes) when tag in ~w(strong em s) do
+    {same, rest} = Enum.split_while(nodes, &match?({^tag, [], _}, &1))
+    [{tag, [], same |> Enum.flat_map(&elem(&1, 2)) |> merge()} | merge(rest)]
+  end
 
   def merge([node | rest]), do: [node | merge(rest)]
   def merge([]), do: []
 
-  defp shallow(nodes, 0), do: [Floki.text(nodes, sep: " ")]
+  defp shallow(nodes, 0), do: [nodes |> Floki.text(sep: " ") |> String.replace(@kept, "")]
 
   defp shallow(nodes, left) do
     Enum.map(nodes, fn
       {tag, attrs, nodes} when is_list(nodes) -> {tag, attrs, shallow(nodes, left - 1)}
+      text when is_binary(text) -> String.replace(text, @kept, "")
       other -> other
     end)
   end
@@ -78,7 +91,8 @@ defmodule Undoc.Html do
     end)
   end
 
-  defp inner(nodes, pre?), do: nodes |> Enum.map(&node(&1, pre?)) |> join()
+  defp inner(nodes, true), do: Enum.map_join(nodes, &node(&1, true))
+  defp inner(nodes, false), do: nodes |> Enum.map(&node(&1, false)) |> join()
 
   defp node(text, true) when is_binary(text), do: text
 
@@ -94,7 +108,15 @@ defmodule Undoc.Html do
   defp node({_, _, nodes}, true), do: inner(nodes, true)
   defp node({"hr", _, _}, _), do: block("---")
   defp node({"img", attrs, _}, _), do: image(attrs)
-  defp node({"a", attrs, nodes}, _), do: link(inner(nodes, false), attrs)
+
+  # A card is a link around a title and some text. The link goes to the title.
+  defp node({"a", attrs, nodes}, _) do
+    case link_titles(nodes, attrs) do
+      ^nodes -> nodes |> inner(false) |> link(attrs)
+      nodes -> inner(nodes, false)
+    end
+  end
+
   defp node({tag, _, nodes}, _) when tag in ~w(b strong), do: wrap(inner(nodes, false), "**")
   defp node({tag, _, nodes}, _) when tag in ~w(i em), do: wrap(inner(nodes, false), "*")
   defp node({tag, _, nodes}, _) when tag in ~w(s del strike), do: wrap(inner(nodes, false), "~~")
@@ -189,8 +211,27 @@ defmodule Undoc.Html do
 
   defp fence(text) do
     text = text |> String.trim_leading("\n") |> String.trim_trailing()
-    ticks = if String.contains?(text, "```"), do: "````", else: "```"
-    if text == "", do: "", else: block("#{ticks}\n#{text}\n#{ticks}")
+    if text == "", do: "", else: text |> fence("") |> block()
+  end
+
+  # With more backticks than the code has in a row.
+  def fence(text, language) do
+    longest =
+      ~r/`{3,}/
+      |> Regex.scan(text)
+      |> Enum.map(fn [mark] -> byte_size(mark) end)
+      |> Enum.max(fn -> 2 end)
+
+    ticks = String.duplicate("`", longest + 1)
+    "#{ticks}#{language}\n#{text}\n#{ticks}"
+  end
+
+  defp link_titles(nodes, attrs) do
+    Enum.map(nodes, fn
+      {<<"h", n>> = tag, own, nodes} when n in ?1..?6 -> {tag, own, [{"a", attrs, nodes}]}
+      {tag, own, nodes} when is_list(nodes) -> {tag, own, link_titles(nodes, attrs)}
+      other -> other
+    end)
   end
 
   # Links to anything but the web or a path (javascript:, data:) keep the text.
@@ -248,7 +289,7 @@ defmodule Undoc.Html do
       end
 
     items =
-      for {"li", _, item} <- nodes,
+      for item <- items(nodes, []),
           text = item |> inner(false) |> String.trim(),
           text != "",
           do: text
@@ -264,10 +305,17 @@ defmodule Undoc.Html do
     |> block()
   end
 
+  # What is in a list and in no item, often another list, belongs to the item above.
+  defp items([{"li", _, item} | rest], acc), do: items(rest, [Enum.reverse(item) | acc])
+  defp items([node | rest], [item | acc]), do: items(rest, [[node | item] | acc])
+  defp items([node | rest], []), do: items(rest, [[node]])
+  defp items([], acc), do: acc |> Enum.map(&Enum.reverse/1) |> Enum.reverse()
+
   defp rows(nodes) do
     Enum.flat_map(nodes, fn
       {"tr", _, cells} -> [for({tag, _, _} = cell when tag in ~w(td th) <- cells, do: cell)]
-      {tag, _, nodes} when tag in ~w(thead tbody tfoot) -> rows(nodes)
+      # Old pages have a form around the rows.
+      {tag, _, nodes} when tag != "table" and is_list(nodes) -> rows(nodes)
       _ -> []
     end)
   end

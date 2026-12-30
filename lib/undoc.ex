@@ -46,7 +46,7 @@ defmodule Undoc do
   """
 
   alias Undoc.{Budget, Charset, Chunks, Csv, Docx, Eml, Epub, Feed, Html, Images, Msg}
-  alias Undoc.{Metadata, Notebook, Odf, Ole, Pdf, Pptx, Text, Xls}
+  alias Undoc.{Metadata, Notebook, Odf, Ole, Package, Pdf, Pptx, Text, Xls}
   alias Undoc.{Xlsx, Zip}
 
   @typedoc """
@@ -170,8 +170,13 @@ defmodule Undoc do
       for {text, number} <- Enum.with_index(pages, 1), do: {number, text}
   """
   @spec convert_pages(binary, [option]) :: {:ok, [String.t()]} | {:error, Undoc.Error.t()}
-  def convert_pages(binary, opts \\ []) when is_binary(binary) do
-    attempt(binary, "", options!(opts), fn format, opts ->
+  def convert_pages(binary, opts \\ []) when is_binary(binary),
+    do: convert_pages(binary, "", opts)
+
+  # With the name of the file, which tells CSV and others from plain text.
+  @doc false
+  def convert_pages(binary, name, opts) do
+    attempt(binary, name, options!(opts), fn format, opts ->
       pages = if format in [:pdf, :pptx, :odp], do: @converters[format].pages(binary, opts)
       Enum.map(pages || [run(binary, format, opts)], &String.trim/1)
     end)
@@ -357,12 +362,12 @@ defmodule Undoc do
   defp detect("%PDF-" <> _, _name, _opts), do: :pdf
 
   defp detect(<<"PK", c, _::binary>> = binary, _name, opts) when c < 9 do
-    names = binary |> Zip.open(opts[:budget]) |> Zip.names()
+    zip = Zip.open(binary, opts[:budget])
+    names = Zip.names(zip)
+    office = office(names, Package.main(zip, ""))
 
     cond do
-      "word/document.xml" in names -> :docx
-      "ppt/presentation.xml" in names -> :pptx
-      "xl/workbook.xml" in names -> :xlsx
+      office != nil -> office
       "META-INF/container.xml" in names -> :epub
       "mimetype" in names and "content.xml" in names -> open_document(binary, opts)
       true -> :zip
@@ -394,6 +399,17 @@ defmodule Undoc do
       ".eml" -> :eml
       _ -> binary |> Text.decode(opts) |> sniff()
     end
+  end
+
+  # Some programs give the main part another name, such as "word/document2.xml".
+  defp office(names, main) do
+    Enum.find_value(
+      [docx: "word/document.xml", pptx: "ppt/presentation.xml", xlsx: "xl/workbook.xml"],
+      fn {format, part} ->
+        other? = Path.dirname(main) == Path.dirname(part) and Path.extname(main) == ".xml"
+        if other? or part in names, do: format
+      end
+    )
   end
 
   defp open_document(binary, opts) do
