@@ -16,15 +16,7 @@ defmodule Undoc.Epub do
 
   def convert(binary, opts) do
     zip = Zip.open(binary, opts[:budget])
-
-    opf_path =
-      zip
-      |> Package.xml("META-INF/container.xml")
-      |> find("rootfile")
-      |> hd()
-      |> attr("full-path")
-
-    opf = Package.xml(zip, opf_path)
+    {opf_path, opf} = opf(zip)
 
     hrefs =
       for item <- find(opf, "item"), into: %{}, do: {attr(item, "id"), attr(item, "href")}
@@ -37,6 +29,18 @@ defmodule Undoc.Epub do
           do: Html.convert(html, image_text: image_text(zip, path, opts[:images]))
 
     Enum.join([metadata(child(opf, "metadata")) | chapters], "\n\n")
+  end
+
+  # The file that says what a book is made of, and its path.
+  def opf(zip) do
+    path =
+      zip
+      |> Package.xml("META-INF/container.xml")
+      |> find("rootfile")
+      |> hd()
+      |> attr("full-path")
+
+    {path, Package.xml(zip, path)}
   end
 
   # Gives the text of an image from its address in the chapter at `path`.

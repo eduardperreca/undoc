@@ -8,6 +8,29 @@ defmodule Undoc.Msg do
 
   # The message as Markdown, and its attachments as {name, data}.
   def read(binary, opts) do
+    %{ole: ole, charset: charset, string: string} = message = open(binary, opts)
+    date = if time = sent(message), do: Calendar.strftime(time, "%Y-%m-%d %H:%M:%S UTC"), else: ""
+
+    fields = [
+      {"From", from(string)},
+      {"To", string.("0E04")},
+      {"Cc", string.("0E03")},
+      {"Date", date}
+    ]
+
+    plain = string.("1000")
+    body = if String.trim(plain) == "", do: html(ole, message.html_charset), else: plain
+    files = attachments(ole, charset, opts[:budget])
+    {Eml.render(string.("0037"), fields, String.replace(body, "\r\n", "\n"), files), files}
+  end
+
+  # {the subject, who sent it, when}
+  def headers(binary, opts) do
+    message = open(binary, opts)
+    {message.string.("0037"), from(message.string), sent(message)}
+  end
+
+  defp open(binary, opts) do
     ole = Ole.open(binary)
     # The numbers of the message itself come after a header of 32 bytes.
     <<_::binary-32, entries::binary>> = Ole.read(ole, @properties)
@@ -17,29 +40,29 @@ defmodule Undoc.Msg do
 
     codepage = fn id -> with <<n::little-32, _::32>> <- numbers[id], do: Charset.name(n) end
     charset = codepage.(0x3FFD) || opts[:charset]
-    string = &string(ole, &1, charset)
 
+    %{
+      ole: ole,
+      numbers: numbers,
+      charset: charset,
+      html_charset: codepage.(0x3FDE) || charset,
+      string: &string(ole, &1, charset)
+    }
+  end
+
+  defp sent(%{numbers: numbers}) do
+    with <<ticks::little-64>> <- numbers[0x0039] || numbers[0x0E06], do: Ole.time(ticks)
+  end
+
+  defp from(string) do
     name = string.("0C1A")
     address = Enum.find([string.("5D01"), string.("0C1F")], "", &(&1 =~ "@"))
 
-    from =
-      cond do
-        address in ["", name] -> name
-        name == "" -> address
-        true -> "#{name} <#{address}>"
-      end
-
-    fields = [
-      {"From", from},
-      {"To", string.("0E04")},
-      {"Cc", string.("0E03")},
-      {"Date", date(numbers[0x0039] || numbers[0x0E06])}
-    ]
-
-    plain = string.("1000")
-    body = if String.trim(plain) == "", do: html(ole, codepage.(0x3FDE) || charset), else: plain
-    files = attachments(ole, charset, opts[:budget])
-    {Eml.render(string.("0037"), fields, String.replace(body, "\r\n", "\n"), files), files}
+    cond do
+      address in ["", name] -> name
+      name == "" -> address
+      true -> "#{name} <#{address}>"
+    end
   end
 
   # Type 001F is UTF-16 and 001E the code page of the message.
@@ -76,13 +99,4 @@ defmodule Undoc.Msg do
       {file, data}
     end
   end
-
-  # Tenths of microseconds since 1601.
-  defp date(<<ticks::little-64>>) when ticks > 0 do
-    ~N[1601-01-01 00:00:00]
-    |> NaiveDateTime.add(div(ticks, 10_000_000))
-    |> Calendar.strftime("%Y-%m-%d %H:%M:%S UTC")
-  end
-
-  defp date(_), do: ""
 end

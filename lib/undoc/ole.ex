@@ -53,6 +53,12 @@ defmodule Undoc.Ole do
     end
   end
 
+  # Tenths of microseconds since 1601, or nil.
+  def time(ticks) when ticks > 0,
+    do: NaiveDateTime.add(~N[1601-01-01 00:00:00], div(ticks, 10_000_000))
+
+  def time(_ticks), do: nil
+
   defp malformed, do: raise(Undoc.Error, reason: {:malformed, :ole})
 
   defp sector(ole, n), do: part(ole.binary, (n + 1) * ole.size, ole.size)
