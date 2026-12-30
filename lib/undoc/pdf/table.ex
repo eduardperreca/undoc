@@ -303,8 +303,11 @@ defmodule Undoc.Pdf.Table do
   defp figures?(row) do
     filled = Enum.reject(row, &(&1 == ""))
 
+    # Years are the names of columns.
     figures =
-      Enum.count(filled, &(&1 =~ ~r/\A(\D{0,2}\d[\d.,]*([-–]\d+\.\d+|\D{0,2})|[-–—])\z/u))
+      filled
+      |> Enum.reject(&(&1 =~ ~r/\A(19|20)\d\d\z/))
+      |> Enum.count(&(&1 =~ ~r/\A(\D{0,2}\d[\d.,]*([-–]\d+\.\d+|\D{0,2})|[-–—])\z/u))
 
     # Half is enough: the first cell of a row of data is often its name.
     figures > 0 and figures * 2 >= length(filled)
