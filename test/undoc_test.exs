@@ -650,6 +650,89 @@ defmodule UndocTest do
              """
     end
 
+    test "figures side by side with no line between them are columns" do
+      lines =
+        "50 700 400 60 re S 50 740 m 450 740 l S 50 720 m 450 720 l S 200 700 m 200 760 l S 390 700 m 390 760 l S\n"
+
+      content =
+        lines <>
+          for {row, y} <- [
+                {["Rating", "MIN", "MAX", "UNIT"], 745},
+                {["Supply", nil, "18", "V"], 725},
+                {["Storage", "-65", "150", "C"], 705}
+              ],
+              {cell, x} <- Enum.zip(row, [60, 210, 300, 400]),
+              cell != nil,
+              into: "",
+              do: text(x, y, cell)
+
+      assert Undoc.convert!(pdf_page(content)) == """
+             | Rating | MIN | MAX | UNIT |
+             | --- | --- | --- | --- |
+             | Supply | | 18 | V |
+             | Storage | -65 | 150 | C |\
+             """
+    end
+
+    test "a table on its side is a table, with lines and without" do
+      upright =
+        text(60, 745, "Name") <>
+          text(210, 745, "Size") <> text(60, 725, "First") <> text(210, 725, "1.5")
+
+      lines = "50 720 300 40 re S 50 740 m 350 740 l S 200 720 m 200 760 l S\n"
+      data = [["System", "Dev", "Test"], ["First", "1.5", "2.5"], ["Second", "3.5", "4.5"]]
+
+      for turn <- ["0 1 -1 0 800 0", "0 -1 1 0 0 800", "-1 0 0 -1 800 800"] do
+        assert Undoc.convert!(pdf_page("#{turn} cm\n" <> lines <> upright)) ==
+                 "| Name | Size |\n| --- | --- |\n| First | 1.5 |"
+
+        assert Undoc.convert!(pdf_page("#{turn} cm\n" <> rows(data, [50, 200, 300]))) ==
+                 "| System | Dev | Test |\n| --- | --- | --- |\n| First | 1.5 | 2.5 |\n| Second | 3.5 | 4.5 |"
+      end
+    end
+
+    test "a last row with a figure under two columns stays in the table" do
+      data = [
+        ["System", "Dev", "Cost A", "Cost B"],
+        ["First", "1.5", "2.5", "3.5"],
+        ["Second", "4.5", "5.5", "6.5"],
+        ["Third", "7.5", "8.5", "9.5"]
+      ]
+
+      content =
+        rows(data, [50, 150, 250, 300]) <>
+          text(50, 652, "Ours") <> text(150, 652, "0.5") <> text(268, 652, "1234.5678")
+
+      assert Undoc.convert!(pdf_page(content)) =~
+               "| Third | 7.5 | 8.5 | 9.5 |\n| Ours | 0.5 | 1234.5678 | |"
+    end
+
+    test "a currency sign goes with the figure after it" do
+      data = [
+        ["Sales", "$", "69.5", "$", "67.1"],
+        ["Services", nil, "24.9", nil, "22.3"],
+        ["Total", "$", "94.4", "$", "89.4"]
+      ]
+
+      assert Undoc.convert!(pdf_page(rows(data, [50, 150, 180, 207, 240]))) == """
+             | | | |
+             | --- | --- | --- |
+             | Sales | $ 69.5 | $ 67.1 |
+             | Services | 24.9 | 22.3 |
+             | Total | $ 94.4 | $ 89.4 |\
+             """
+    end
+
+    test "a drawing that repeats its labels is not a table" do
+      data = [
+        ["Transaction", "Transaction", "Transaction"],
+        ["Owner 1", "Owner 2", "Owner 3"],
+        ["Public Key", "Public Key", "Public Key"]
+      ]
+
+      refute Undoc.convert!(pdf_page(rows(data, [50, 200, 350]))) =~ "|"
+    end
+
     test "the number of a title gives its level when the size doesn't" do
       title = fn y, text -> "BT /F1 14 Tf 50 #{y} Td (#{text}) Tj ET\n" end
 

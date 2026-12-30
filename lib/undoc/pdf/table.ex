@@ -14,13 +14,30 @@ defmodule Undoc.Pdf.Table do
   # ponytail: a page with more lines than this is a drawing, and pairing them
   # all is quadratic. Index them by position if real tables ever hit it.
   @max_edges 1500
-  @upright {10, 0}
 
+  # Runs have their position along the direction of the text, so a table on its side
+  # is like any other once its lines are turned too.
   def extract(runs, edges) do
-    {runs, ruled} = ruled(runs, edges)
-    {runs, aligned} = aligned(runs)
-    {runs, ruled ++ aligned}
+    runs
+    |> Enum.group_by(& &1.angle)
+    |> Enum.reduce({[], []}, fn
+      {{a, b} = angle, runs}, {others, tables} when a == 0 or b == 0 ->
+        {runs, ruled} = ruled(runs, turned(edges, angle))
+        {runs, aligned} = aligned(runs)
+        {runs ++ others, Enum.map(ruled ++ aligned, &Map.put(&1, :angle, angle)) ++ tables}
+
+      {_slanted, runs}, {others, tables} ->
+        {runs ++ others, tables}
+    end)
   end
+
+  defp turned(edges, {10, 0}), do: edges
+  defp turned(edges, {0, 10}), do: Enum.map(edges, &quarter/1)
+  defp turned(edges, {-10, 0}), do: edges |> turned({0, 10}) |> turned({0, 10})
+  defp turned(edges, {0, -10}), do: edges |> turned({-10, 0}) |> turned({0, 10})
+
+  defp quarter({:h, y, x1, x2}), do: {:v, y, -x2, -x1}
+  defp quarter({:v, x, y1, y2}), do: {:h, -x, y1, y2}
 
   # Tables with lines. `edges` are {:h, y, x1, x2} and {:v, x, y1, y2}.
   defp ruled(runs, edges) when length(edges) > @max_edges, do: {runs, []}
@@ -107,7 +124,7 @@ defmodule Undoc.Pdf.Table do
   defp in_grid?(run, grid) do
     {x, y} = center(run)
 
-    run.angle == @upright and x > hd(grid.xs) and x < List.last(grid.xs) and
+    x > hd(grid.xs) and x < List.last(grid.xs) and
       y < hd(grid.ys) and y > List.last(grid.ys)
   end
 
@@ -124,8 +141,35 @@ defmodule Undoc.Pdf.Table do
       |> Map.new(fn {position, runs} -> {position, Enum.concat(runs)} end)
 
     if not Enum.any?(groups, fn {_, runs} -> columns_inside?(runs) end),
-      do: ruled_block(groups, grid)
+      do: groups |> inner_columns() |> ruled_block(grid)
   end
+
+  # "MIN", "TYP" and "MAX" often have no lines between them. Figures beside each other
+  # give the columns inside one, if another line has the same.
+  defp inner_columns(groups) do
+    groups
+    |> Enum.group_by(fn {{_, column}, _} -> column end)
+    |> Enum.flat_map(&split_column/1)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {position, runs} -> {position, Enum.concat(runs)} end)
+  end
+
+  defp split_column({column, groups}) do
+    rows = for {{row, _}, runs} <- groups, line <- lines(runs), do: {row, cells(line)}
+    lines = Enum.map(rows, &elem(&1, 1))
+    several = Enum.filter(lines, &two_cells?/1)
+    columns = columns(List.flatten(several ++ Enum.filter(lines, &numbers?/1)))
+
+    if length(several) >= 2 and Enum.any?(several, &numbers?/1) and apart?(several, columns) do
+      for {row, line} <- rows,
+          cell <- line,
+          do: {{row, {column, column(cell, columns)}}, cell.runs}
+    else
+      for {{row, _}, runs} <- groups, do: {{row, {column, 0}}, runs}
+    end
+  end
+
+  defp numbers?(line), do: Enum.all?(line, &number?(&1.text))
 
   # Forms use a few lines to frame whole sections. Their text has columns of
   # its own, which one cell would run together.
@@ -159,8 +203,7 @@ defmodule Undoc.Pdf.Table do
       {:ok,
        %{
          text: render(rows),
-         at: first_at(for {_, runs} <- groups, run <- runs, do: run),
-         angle: @upright,
+         at: first_at(Enum.flat_map(groups, &elem(&1, 1))),
          left: hd(grid.xs),
          right: List.last(grid.xs),
          bottom: List.last(grid.ys),
@@ -244,6 +287,14 @@ defmodule Undoc.Pdf.Table do
 
   defp formula?(_rows), do: false
 
+  # The parts of a drawing have the same labels: "Hash", "Hash", "Hash".
+  defp repeated?(rows) do
+    same = Enum.count(rows, &match?({[_, _ | _], [_]}, {filled(&1), Enum.uniq(filled(&1))}))
+    same * 2 > length(rows)
+  end
+
+  defp filled(row), do: Enum.reject(row, &(&1 == ""))
+
   # Markdown takes the first row as the header. Where the real one is not part
   # of the table, an empty one keeps the figures of the first row out of it.
   defp with_header([first | _] = rows),
@@ -251,7 +302,10 @@ defmodule Undoc.Pdf.Table do
 
   defp figures?(row) do
     filled = Enum.reject(row, &(&1 == ""))
-    figures = Enum.count(filled, &(&1 =~ ~r/\A(\D{0,2}\d[\d.,]*\D{0,2}|[-–—])\z/u))
+
+    figures =
+      Enum.count(filled, &(&1 =~ ~r/\A(\D{0,2}\d[\d.,]*([-–]\d+\.\d+|\D{0,2})|[-–—])\z/u))
+
     # Half is enough: the first cell of a row of data is often its name.
     figures > 0 and figures * 2 >= length(filled)
   end
@@ -284,9 +338,10 @@ defmodule Undoc.Pdf.Table do
   @max_cell 50
   @max_typical_cell 22
 
+  @max_cleared 100
+
   defp aligned(runs) do
-    {upright, others} = Enum.split_with(runs, &(&1.angle == @upright))
-    lines = upright |> lines() |> raised([]) |> Enum.map(&cells/1)
+    lines = runs |> lines() |> raised([]) |> Enum.map(&cells/1)
 
     tables =
       lines
@@ -296,11 +351,19 @@ defmodule Undoc.Pdf.Table do
 
     used = for {_, cells} <- tables, cell <- cells, run <- cell.runs, into: MapSet.new(), do: run
 
-    if tables == [] do
-      {runs, []}
-    else
-      {Enum.reject(upright, &MapSet.member?(used, &1)) ++ others, Enum.map(tables, &elem(&1, 0))}
-    end
+    tables = Enum.map(tables, &elem(&1, 0))
+    cleared = Enum.take(tables, @max_cleared)
+    {Enum.reject(runs, &(MapSet.member?(used, &1) or blank_in?(&1, cleared))), tables}
+  end
+
+  # Spaces left where a table was would join the text above it to the text below.
+  # ponytail: looks at every table for every space, so only the first ones count.
+  defp blank_in?(run, tables) do
+    String.trim(run.text) == "" and
+      Enum.any?(tables, fn table ->
+        run.y >= table.bottom - @snap and run.y <= table.top and
+          run.x >= table.left - @snap and run.x <= table.right + @snap
+      end)
   end
 
   # A table in one column of a page has the text of the next column beside it.
@@ -424,13 +487,17 @@ defmodule Undoc.Pdf.Table do
     )
   end
 
-  # Two figures are two cells sooner than two words: nobody justifies them.
+  # Two figures are two cells sooner than two words: nobody justifies them. The currency
+  # sign of a figure can be at the other side of its column.
   defp apart?(last, run, gap) do
     space = run.x - (last.x + last.width)
 
-    space > last.size * gap or
-      (space > last.size * 0.6 and last.text =~ ~r/[\d%]\z|\d[KMB]\z/ and
-         run.text =~ ~r/\A[-−]?\d/u)
+    cond do
+      space <= last.size * 0.6 -> false
+      String.trim(last.text) in ~w($ € £) and run.text =~ ~r/\A[\d(]/ -> space > last.size * 8
+      space > last.size * gap -> true
+      true -> last.text =~ ~r/[\d%]\z|\d[KMB]\z/ and run.text =~ ~r/\A([-−]?\d|[$€£])/u
+    end
   end
 
   defp cell([last | _] = reversed) do
@@ -557,15 +624,28 @@ defmodule Undoc.Pdf.Table do
 
       with true <- kept >= least,
            {above, rest} = Enum.split(lines, top),
-           lines = Enum.take(rest, kept),
+           {lines, below} = Enum.split(rest, kept),
            {columns, rows} <- aligned_table(lines, whole?) do
-        {rows, above} = add_header(rows, above, columns)
+        more = Enum.take_while(below, &row?(&1, columns))
+        lines = lines ++ more
+        {rows, above} = add_header(rows ++ aligned_rows(more, columns), above, columns)
         cells = List.flatten([above | lines])
         [{aligned_block(rows, cells), cells}]
       else
         _ -> nil
       end
     end)
+  end
+
+  # Whether a line that was left out is a row, with one text over several columns.
+  defp row?([first | _] = line, columns) do
+    places = Enum.map(line, &column(&1, columns))
+
+    length(line) >= @min_columns and short?(line) and hd(places) == 0 and unique?(places) and
+      first.right < elem(Enum.at(columns, 1), 0) and
+      Enum.all?(line, fn cell ->
+        Enum.any?(columns, fn {from, to} -> cell.left < to and cell.right > from end)
+      end)
   end
 
   # Puts the lines above a table over the columns they cover, and joins them to
@@ -688,7 +768,7 @@ defmodule Undoc.Pdf.Table do
 
     with true <- table?,
          rows = aligned_rows(lines, columns),
-         true <- telling?(rows, false) and not formula?(rows) do
+         true <- telling?(rows, false) and not formula?(rows) and not repeated?(rows) do
       {columns, rows}
     else
       _ -> nil
@@ -748,7 +828,6 @@ defmodule Undoc.Pdf.Table do
     %{
       text: render(rows),
       at: cells |> Enum.flat_map(& &1.runs) |> first_at(),
-      angle: @upright,
       left: cells |> Enum.map(& &1.left) |> Enum.min(),
       right: cells |> Enum.map(& &1.right) |> Enum.max(),
       bottom: cells |> Enum.map(& &1.y) |> Enum.min(),
