@@ -4,7 +4,8 @@ defmodule Undoc.Pdf.Hyphen do
   # belongs to the word ("well-\nknown") is looked up in the rest of the
   # document: how it writes the word elsewhere decides.
 
-  @split ~r/(-?)(\p{L}+)-\n(\p{Ll}+|(?<=\p{Lu}-\n)\p{Lu}+)/u
+  # A word is tried from its start only, or a long one takes the square of its length.
+  @split ~r/(-?)(?<!\p{L})(\p{L}+)-\n(\p{Ll}+|(?<=\p{Lu}-\n)\p{Lu}+)/u
 
   def join(pages) do
     pages = Enum.map(pages, &String.replace(&1, "\u00AD\n", ""))

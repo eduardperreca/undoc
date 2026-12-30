@@ -29,12 +29,13 @@ defmodule Undoc.Feed do
     end
   end
 
-  defp feed(title, subtitle, entries), do: blocks(["# " <> title, subtitle | entries])
+  defp feed(title, subtitle, entries), do: blocks([label("# ", title), subtitle | entries])
 
-  defp entry(title, label, date, body) do
-    heading = if title == "", do: "", else: "## " <> title
-    blocks([heading, if(date == "", do: "", else: label <> date), body])
-  end
+  defp entry(title, label, date, body),
+    do: blocks([label("## ", title), label(label, date), body])
+
+  defp label(_label, ""), do: ""
+  defp label(label, text), do: label <> text
 
   defp blocks(parts), do: parts |> Enum.reject(&(&1 == "")) |> Enum.join("\n\n")
 

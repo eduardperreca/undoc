@@ -15,21 +15,32 @@ defmodule Undoc.Xml do
   @name_end [?\s, ?\t, ?\n, ?\r, ?/, ?>, ?=, ?<]
 
   def parse(binary, opts \\ []) do
-    text = Undoc.Text.decode(binary)
-    if not String.valid?(text), do: malformed()
-
     # The parent of the root collects it.
-    content(text, [{nil, [], []}], {opts[:prefixes] || false, opts[:each]})
+    binary
+    |> Undoc.Text.decode()
+    |> content([{nil, [], []}], 0, {opts[:prefixes] || false, opts[:each]})
   end
 
   defp malformed, do: raise(Undoc.Error, reason: {:malformed, :xml})
 
-  defp content(text, stack, opts) do
+  # As many elements inside each other as libxml2 allows. Converters copy the text of an
+  # element into the one around it, so depth times size is the work a file asks for.
+  @max_depth 256
+
+  defp content(text, stack, depth, opts) do
     case text_size(text, 0) do
-      0 when text == "" -> finish(stack)
-      0 -> text |> from(1) |> markup(stack, opts)
-      size when size == byte_size(text) -> stack |> add(unescape(text)) |> finish()
-      size -> text |> from(size + 1) |> markup(add(stack, text |> part(size) |> unescape()), opts)
+      0 when text == "" ->
+        finish(stack)
+
+      0 ->
+        text |> from(1) |> markup(stack, depth, opts)
+
+      size when size == byte_size(text) ->
+        stack |> add(unescape(text)) |> finish()
+
+      size ->
+        stack = add(stack, text |> part(size) |> unescape())
+        text |> from(size + 1) |> markup(stack, depth, opts)
     end
   end
 
@@ -43,48 +54,56 @@ defmodule Undoc.Xml do
 
   defp root(nodes), do: nodes |> Enum.reverse() |> Enum.find(&is_tuple/1) || malformed()
 
-  defp markup("/" <> rest, [{name, attrs, nodes}, parent | stack], opts) do
+  defp markup("/" <> rest, [{name, attrs, nodes}, parent | stack], depth, opts) do
     {closed, rest} = name(rest, 0, rest)
     if local(closed, opts) != name, do: malformed()
     ">" <> rest = skip(rest)
-    content(rest, add([parent | stack], done({name, attrs, Enum.reverse(nodes)}, opts)), opts)
+    stack = add([parent | stack], done({name, attrs, Enum.reverse(nodes)}, opts))
+    content(rest, stack, depth - 1, opts)
   end
 
-  defp markup("/" <> _, _stack, _opts), do: malformed()
-  defp markup("?" <> rest, stack, opts), do: rest |> past("?>") |> content(stack, opts)
+  defp markup("/" <> _, _stack, _depth, _opts), do: malformed()
 
-  defp markup("!--" <> rest, stack, opts),
-    do: rest |> past("-->") |> content(stack, opts)
+  defp markup("?" <> rest, stack, depth, opts),
+    do: rest |> past("?>") |> content(stack, depth, opts)
 
-  defp markup("![CDATA[" <> rest, stack, opts) do
+  defp markup("!--" <> rest, stack, depth, opts),
+    do: rest |> past("-->") |> content(stack, depth, opts)
+
+  defp markup("![CDATA[" <> rest, stack, depth, opts) do
     case :binary.split(rest, "]]>") do
-      [text, rest] -> content(rest, add(stack, text), opts)
+      [text, rest] -> content(rest, add(stack, text), depth, opts)
       _ -> malformed()
     end
   end
 
   # Declarations between brackets are where entities are made.
-  defp markup("!DOCTYPE" <> rest, stack, opts) do
+  defp markup("!DOCTYPE" <> rest, stack, depth, opts) do
     case :binary.match(rest, [">", "["]) do
-      {at, 1} -> rest |> from(at) |> doctype(stack, opts)
+      {at, 1} -> rest |> from(at) |> doctype(stack, depth, opts)
       _ -> malformed()
     end
   end
 
-  defp markup(rest, stack, opts), do: element(rest, stack, opts)
+  defp markup(rest, stack, depth, opts), do: element(rest, stack, depth, opts)
 
-  defp doctype(">" <> rest, stack, opts), do: content(rest, stack, opts)
-  defp doctype(_declarations, _stack, _opts), do: malformed()
+  defp doctype(">" <> rest, stack, depth, opts), do: content(rest, stack, depth, opts)
+  defp doctype(_declarations, _stack, _depth, _opts), do: malformed()
 
-  defp element(rest, stack, opts) do
+  defp element(rest, stack, depth, opts) do
     {name, rest} = name(rest, 0, rest)
-    if name == "", do: malformed()
+    if name == "" or depth == @max_depth, do: malformed()
     name = local(name, opts)
 
     case attrs(rest, []) do
-      {attrs, ">" <> rest} -> content(rest, [{name, attrs, []} | stack], opts)
-      {attrs, "/>" <> rest} -> content(rest, add(stack, done({name, attrs, []}, opts)), opts)
-      _ -> malformed()
+      {attrs, ">" <> rest} ->
+        content(rest, [{name, attrs, []} | stack], depth + 1, opts)
+
+      {attrs, "/>" <> rest} ->
+        content(rest, add(stack, done({name, attrs, []}, opts)), depth, opts)
+
+      _ ->
+        malformed()
     end
   end
 
@@ -192,16 +211,18 @@ defmodule Undoc.Xml do
     path |> List.wrap() |> Enum.reduce(node, &(&2 |> children(&1) |> List.first()))
   end
 
-  # All descendants by name, in document order.
-  def find({_, _, nodes}, name) do
+  # Descendants by one name or more, in document order. Those inside of one that was
+  # found are not looked for.
+  def find(nil, _names), do: []
+
+  def find({_, _, nodes}, names) do
+    names = List.wrap(names)
+
     Enum.flat_map(nodes, fn
-      {^name, _, _} = node -> [node | find(node, name)]
-      node when is_tuple(node) -> find(node, name)
+      {name, _, _} = node -> if name in names, do: [node], else: find(node, names)
       _ -> []
     end)
   end
-
-  def find(nil, _name), do: []
 
   def text_of(nil), do: ""
   def text_of(text) when is_binary(text), do: text

@@ -27,4 +27,4 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cids.bin"), 
                     units[cid] = int(text, 16) + cid - int(first, 16) if len(text) == 4 else 0
         size = max(units) + 1
         out.write(size.to_bytes(2, "big"))
-        out.write(b"".join((0 if u == 0xFFFD else u).to_bytes(2, "big") for u in map(lambda c: units.get(c, 0), range(size))))
+        out.write(b"".join((0 if u == 0xFFFD else u).to_bytes(2, "big") for u in (units.get(c, 0) for c in range(size))))

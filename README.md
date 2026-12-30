@@ -126,8 +126,8 @@ Documents are untrusted input, so:
 - XML entities are refused, and nothing is ever fetched from the network.
 - A damaged file returns an error. It doesn't raise.
 
-`:max_size` doesn't bound time. Run conversions in a `Task` with a timeout if
-your users can upload anything.
+`:max_size` doesn't bound time, nor all the memory. If your users can upload anything,
+run conversions in a `Task` with [a timeout and a heap limit](guides/phoenix_uploads.md).
 
 ## Compared with MarkItDown
 

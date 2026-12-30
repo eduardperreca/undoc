@@ -30,7 +30,7 @@ defmodule Undoc.Text do
 
   # What an XML declaration or the head of an HTML page says. Text that says it is
   # in Unicode and isn't is not believed.
-  def declared(binary) do
+  defp declared(binary) do
     start = binary_part(binary, 0, min(byte_size(binary), 2048))
 
     with [_, label] <-

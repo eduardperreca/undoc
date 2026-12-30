@@ -2,7 +2,7 @@ defmodule Undoc.Pptx do
   @moduledoc false
 
   import Undoc.Xml, only: [attr: 2, children: 2, child: 2, find: 2, text_of: 1]
-  alias Undoc.{Images, Package, Table, Zip}
+  alias Undoc.{Budget, Images, Package, Table, Zip}
 
   @presentation "ppt/presentation.xml"
 
@@ -10,7 +10,7 @@ defmodule Undoc.Pptx do
 
   # One text per slide.
   def pages(binary, opts) do
-    zip = Zip.open(binary, opts[:max_size])
+    zip = Zip.open(binary, opts[:budget])
     rels = Package.rels(zip, @presentation)
 
     zip
@@ -112,7 +112,7 @@ defmodule Undoc.Pptx do
 
       chart = child(data, "chart") ->
         {_, path} = context.rels[attr(chart, "r:id")]
-        context.zip |> Package.xml(path) |> chart()
+        context.zip |> Package.xml(path) |> chart(context.zip.budget)
 
       true ->
         ""
@@ -145,14 +145,16 @@ defmodule Undoc.Pptx do
   end
 
   # The values Office caches in the chart, one column per series.
-  defp chart(xml) do
+  defp chart(xml, budget) do
     series = find(xml, "ser")
     title = xml |> child(["chart", "title"]) |> find("t") |> Enum.map_join(&text_of/1)
     columns = Enum.map(series, &points(child(&1, "val") || child(&1, "yVal")))
     categories = series |> List.first() |> then(&points(child(&1, "cat") || child(&1, "xVal")))
+    indexes = [categories | columns] |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
+    # Each series could have points of its own. An empty cell takes 16 bytes in memory.
+    Budget.spend(budget, :made, 16 * length(indexes) * length(series))
 
     header = ["Category" | Enum.map(series, &(&1 |> child("tx") |> find("v") |> first_text()))]
-    indexes = [categories | columns] |> Enum.flat_map(&Map.keys/1) |> Enum.uniq() |> Enum.sort()
     rows = for i <- indexes, do: Enum.map([categories | columns], &Map.get(&1, i, ""))
 
     heading = if title == "", do: "### Chart", else: "### Chart: " <> title

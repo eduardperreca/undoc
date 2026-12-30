@@ -10,7 +10,7 @@ defmodule Undoc.Docx do
   @skip ~w(rPr pPr tblPr tblGrid trPr tcPr sectPr sdtPr sdtEndPr instrText del moveFrom Fallback)
 
   def convert(binary, opts) do
-    zip = Zip.open(binary, opts[:max_size])
+    zip = Zip.open(binary, opts[:budget])
 
     context = %{
       zip: zip,
@@ -58,16 +58,19 @@ defmodule Undoc.Docx do
   # The {numId, level} pairs that are numbered rather than bulleted.
   defp ordered(xml) do
     levels =
-      for abstract <- children(xml, "abstractNum"),
-          level <- children(abstract, "lvl"),
-          (level |> child("numFmt") |> attr("w:val")) not in [nil, "bullet", "none"],
-          do: {attr(abstract, "w:abstractNumId"), attr(level, "w:ilvl")}
+      for abstract <- children(xml, "abstractNum"), into: %{} do
+        levels =
+          for level <- children(abstract, "lvl"),
+              (level |> child("numFmt") |> attr("w:val")) not in [nil, "bullet", "none"],
+              do: level |> attr("w:ilvl") |> String.to_integer()
+
+        {attr(abstract, "w:abstractNumId"), levels}
+      end
 
     for num <- children(xml, "num"),
-        {abstract, level} <- levels,
-        abstract == num |> child("abstractNumId") |> attr("w:val"),
+        level <- Map.get(levels, num |> child("abstractNumId") |> attr("w:val"), []),
         into: MapSet.new(),
-        do: {attr(num, "w:numId"), String.to_integer(level)}
+        do: {attr(num, "w:numId"), level}
   end
 
   defp nodes({_, _, children}, context) do
@@ -115,17 +118,22 @@ defmodule Undoc.Docx do
   defp node({"drawing", _, _} = drawing, context) do
     alt = drawing |> find("docPr") |> List.first() |> attr("descr")
 
-    images =
-      for blip <- find(drawing, "blip"), {_, path} <- [context.rels[attr(blip, "r:embed")]] do
-        text = Images.text(context.images, path, fn -> Zip.read(context.zip, path) end)
-        [{"img", [{"src", Path.basename(path)}, {"alt", alt || ""}], []} | Html.answer(text)]
-      end
-
-    Enum.concat(images) ++ Enum.flat_map(find(drawing, "txbxContent"), &nodes(&1, context))
+    # A text box can have drawings of its own.
+    Enum.flat_map(find(drawing, ["blip", "txbxContent"]), fn
+      {"blip", _, _} = blip -> image(context.rels[attr(blip, "r:embed")], alt || "", context)
+      text_box -> nodes(text_box, context)
+    end)
   end
 
   # Anything else (sdt, ins, smartTag, AlternateContent...) is a wrapper.
   defp node({_, _, _} = other, context), do: nodes(other, context)
+
+  defp image(nil, _alt, _context), do: []
+
+  defp image({_, path}, alt, context) do
+    text = Images.text(context.images, path, fn -> Zip.read(context.zip, path) end)
+    [{"img", [{"src", Path.basename(path)}, {"alt", alt}], []} | Html.answer(text)]
+  end
 
   # Rows can sit inside content controls, but not inside a nested table.
   defp find_rows({_, _, nodes}) do
@@ -140,7 +148,8 @@ defmodule Undoc.Docx do
     style = context.styles[p |> child(["pPr", "pStyle"]) |> attr("w:val")] || %{}
     num = child(p, ["pPr", "numPr"]) || style[:num]
     id = num |> child("numId") |> attr("w:val")
-    level = String.to_integer(num |> child("ilvl") |> attr("w:val") || "0")
+    # Word has nine levels.
+    level = min(String.to_integer(num |> child("ilvl") |> attr("w:val") || "0"), 8)
     content = nodes(p, context)
 
     cond do
@@ -167,7 +176,8 @@ defmodule Undoc.Docx do
   defp on?(prop), do: attr(prop, "w:val") not in ~w(0 false none)
 
   # Word has no list element, only paragraphs with a level. Runs of them are
-  # nested here. Numbering carries on after an interruption, as it does in Word.
+  # nested here. Numbering carries on after an interruption, as it does in Word:
+  # `counts` is %{level => %{id => the last number}}.
   defp lists(nodes, counts \\ %{})
 
   defp lists([{:item, _, _, _, _} | _] = nodes, counts) do
@@ -185,18 +195,19 @@ defmodule Undoc.Docx do
     {same, rest} =
       Enum.split_while(items, fn {:item, l, i, _, _} -> l > level or {l, i} == {level, id} end)
 
-    start = Map.get(counts, {id, level}, 0) + 1
+    start = get_in(counts, [level, id]) || 0
     {entries, counts} = entries(same, level, counts, [])
-    counts = Map.put(counts, {id, level}, start + length(entries) - 1)
+    last = %{id => start + length(entries)}
+    counts = Map.update(counts, level, last, &Map.merge(&1, last))
     tag = if ordered?, do: "ol", else: "ul"
-    nest(rest, counts, [{tag, [{"start", "#{start}"}], entries} | acc])
+    nest(rest, counts, [{tag, [{"start", "#{start + 1}"}], entries} | acc])
   end
 
   defp entries([], _level, counts, acc), do: {Enum.reverse(acc), counts}
 
   defp entries([{:item, _, _, _, content} | rest], level, counts, acc) do
     {deeper, rest} = Enum.split_while(rest, fn {:item, l, _, _, _} -> l > level end)
-    counts = Map.reject(counts, fn {{_, l}, _} -> l > level end)
+    counts = Map.reject(counts, fn {l, _} -> l > level end)
     {nested, counts} = nest(deeper, counts, [])
     entries(rest, level, counts, [{"li", [], content ++ nested} | acc])
   end

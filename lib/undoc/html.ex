@@ -13,8 +13,13 @@ defmodule Undoc.Html do
   @blocks ~w(address article aside body details dd div dl dt fieldset figcaption figure footer
              form header html main nav section summary p)
 
+  # Every list and quote indents all that is in it again, so a few kilobytes of them
+  # inside each other would take hours. What is deeper than this has only its text.
+  @max_depth 200
+
   def convert(html, opts) do
     {:ok, document} = html |> Undoc.Text.decode(opts) |> Floki.parse_document()
+    document = shallow(document, @max_depth)
     fun = opts[:image_text]
     document = if fun, do: answers(document, fun), else: document
 
@@ -25,7 +30,12 @@ defmodule Undoc.Html do
   end
 
   def render(nodes) do
-    nodes |> inner(false) |> powers() |> String.replace(~r/[ \t]+$/m, "") |> String.trim()
+    # Looking behind makes a long run of spaces count once, not from each of them.
+    nodes
+    |> inner(false)
+    |> powers()
+    |> String.replace(~r/(?<![ \t])[ \t]+$/m, "")
+    |> String.trim()
   end
 
   # "10" with a raised number is a power, and without a mark "10^19" reads as 1019.
@@ -49,6 +59,15 @@ defmodule Undoc.Html do
 
   def merge([node | rest]), do: [node | merge(rest)]
   def merge([]), do: []
+
+  defp shallow(nodes, 0), do: [Floki.text(nodes, sep: " ")]
+
+  defp shallow(nodes, left) do
+    Enum.map(nodes, fn
+      {tag, attrs, nodes} when is_list(nodes) -> {tag, attrs, shallow(nodes, left - 1)}
+      other -> other
+    end)
+  end
 
   defp answers(nodes, fun) do
     Enum.flat_map(nodes, fn
@@ -99,7 +118,9 @@ defmodule Undoc.Html do
   defp node({"li", _, _} = li, _), do: list("ul", [], [li])
 
   defp node({"table", _, nodes}, _) do
-    nodes |> rows() |> grid() |> Undoc.Table.render() |> block()
+    caption = for {"caption", _, nodes} <- nodes, do: nodes |> inner(false) |> String.trim()
+    table = nodes |> rows() |> grid() |> Undoc.Table.render()
+    (caption ++ [table]) |> Enum.map(&block/1) |> join()
   end
 
   defp node({"input", attrs, _}, _) do
@@ -154,7 +175,7 @@ defmodule Undoc.Html do
     end
   end
 
-  defp one_line(text), do: text |> String.replace(~r/\s*\n\s*/, " ") |> String.trim()
+  defp one_line(text), do: text |> String.replace(~r/(?<!\s)\s*\n\s*/, " ") |> String.trim()
 
   defp code(text) do
     text = one_line(text)
@@ -219,10 +240,11 @@ defmodule Undoc.Html do
   end
 
   defp list(tag, attrs, nodes) do
+    # Markdown has numbers of up to nine digits.
     start =
       case Integer.parse(attr(attrs, "start") || "1") do
-        {n, _} -> n
-        :error -> 1
+        {n, _} when n in 0..999_999_999 -> n
+        _ -> 1
       end
 
     items =
@@ -250,6 +272,8 @@ defmodule Undoc.Html do
     end)
   end
 
+  @max_span 500
+
   # Expands colspan and rowspan into empty cells so that columns line up.
   # `held` maps a column to the number of rows a cell above still covers.
   defp grid(rows) do
@@ -267,7 +291,8 @@ defmodule Undoc.Html do
 
       {_, [{_, attrs, nodes} | cells]} ->
         colspan = span(attrs, "colspan")
-        rowspan = span(attrs, "rowspan")
+        # Both at once are rare, and a few bytes would hold thousands of cells.
+        rowspan = attrs |> span("rowspan") |> min(max(div(@max_span, colspan), 1))
         columns = column..(column + colspan - 1)
 
         next =

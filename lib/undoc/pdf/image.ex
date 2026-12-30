@@ -2,7 +2,7 @@ defmodule Undoc.Pdf.Image do
   @moduledoc false
   # Image objects as files: JPEG data is one already, fax data is put in a TIFF, and
   # pixels in a PNG. Those that would need their pixels converted (CMYK, spot
-  # colours) or another decoder (JBIG2, JPEG 2000, LZW) give nil.
+  # colours) or another decoder (JBIG2, JPEG 2000) give nil.
 
   # `get` resolves references, `decode` gives the bytes of a stream.
   def load({:stream, dict, data}, get, decode) do

@@ -4,10 +4,11 @@ defmodule Undoc.Pdf do
   # where every string lands, and the positions tell spaces, line breaks and
   # paragraphs apart, since a PDF stores none of those.
 
-  alias Undoc.Images
+  alias Undoc.{Budget, Images}
   alias Undoc.Pdf.{Bidi, Font, Hyphen, Image, Parser, Table}
 
-  @identity {1, 0, 0, 1, 0, 0}
+  # Floats, since whole numbers would grow without end when they are multiplied.
+  @identity {1.0, 0.0, 0.0, 1.0, 0.0, 0.0}
   @max_form_depth 8
 
   def convert(binary, opts) do
@@ -32,7 +33,7 @@ defmodule Undoc.Pdf do
   end
 
   defp read_pages(binary, opts) do
-    budget = Parser.budget(opts[:max_size])
+    budget = opts[:budget]
     {objects, trailers} = Parser.objects(binary, budget, opts[:password])
     get = &Parser.resolve(&1, objects)
     decode = &Parser.decode(&1, budget)
@@ -40,7 +41,7 @@ defmodule Undoc.Pdf do
     pages = objects |> root(trailers, get) |> page_dicts(get)
     if pages == [], do: raise(Undoc.Error, reason: {:malformed, :no_pages})
 
-    context = %{get: get, decode: decode, images: opts[:images]}
+    context = %{get: get, decode: decode, images: opts[:images], budget: budget}
 
     # Fonts are shared between pages, and parsing them is most of the work.
     {pages, _seen} =
@@ -68,27 +69,25 @@ defmodule Undoc.Pdf do
       Enum.find(Map.values(objects), &match?(%{"Type" => {:name, "Catalog"}}, &1)) || %{}
   end
 
-  defp page_dicts(root, get), do: page_tree(root["Pages"], %{}, get, [])
+  defp page_dicts(root, get), do: root["Pages"] |> page_tree(%{}, get, %{}) |> elem(0)
 
-  # `seen` holds the ancestors, so a tree that loops ends.
+  # `seen` holds the nodes with kids, which count once: a tree can loop, or name
+  # each branch twice to have millions of pages.
   defp page_tree(ref, inherited, get, seen) do
-    with false <- ref in seen, %{} = node <- get.(ref) do
+    with false <- is_map_key(seen, ref), %{} = node <- get.(ref) do
       node = Map.merge(inherited, node)
 
       case get.(node["Kids"]) do
         kids when is_list(kids) ->
-          seen = [ref | seen]
-
-          Enum.flat_map(
-            kids,
-            &page_tree(&1, Map.take(node, ["Resources", "MediaBox", "CropBox"]), get, seen)
-          )
+          inherited = Map.take(node, ["Resources", "MediaBox", "CropBox"])
+          seen = Map.put(seen, ref, true)
+          Enum.flat_map_reduce(kids, seen, &page_tree(&1, inherited, get, &2))
 
         _ ->
-          [node]
+          {[node], seen}
       end
     else
-      _ -> []
+      _ -> {[], seen}
     end
   end
 
@@ -179,7 +178,7 @@ defmodule Undoc.Pdf do
     fonts =
       Map.put_new_lazy(s.fonts, ref, fn ->
         case context.get.(ref) do
-          %{} = dict -> Font.load(dict, context.get, context.decode)
+          %{} = dict -> load_font(dict, context)
           _ -> nil
         end
       end)
@@ -235,6 +234,13 @@ defmodule Undoc.Pdf do
 
   defp op("n", _, s, _), do: %{s | path: []}
   defp op(_op, _args, state, _context), do: state
+
+  # Fonts are kept, and a few bytes can fill one with 65,536 characters.
+  defp load_font(dict, context) do
+    font = Font.load(dict, context.get, context.decode)
+    Budget.spend(context.budget, :made, 16 * (map_size(font.chars) + map_size(font.widths)))
+    font
+  end
 
   # An image fills a square of side 1, which the matrix puts on the page. Its text
   # is kept with the runs, to know what was drawn before and after it.

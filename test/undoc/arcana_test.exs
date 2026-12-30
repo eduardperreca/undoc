@@ -14,6 +14,16 @@ defmodule Undoc.ArcanaTest do
     end
   end
 
+  @tag :tmp_dir
+  test "a binary that is the path of a file", %{tmp_dir: dir} do
+    secret = Path.join(dir, "secret.env")
+    File.write!(secret, "KEY=1")
+    assert {:error, %{reason: :unsupported_format}} = Undoc.Arcana.parse(secret, [])
+
+    path = Path.expand("test/fixtures/test.xlsx")
+    assert {:ok, ^path, _} = Undoc.Arcana.parse(path, binary: true)
+  end
+
   test "files without pages, and errors" do
     assert {:ok, "## Sheet1" <> _} = Undoc.Arcana.parse("test/fixtures/test.xlsx", [])
     assert {:error, %Undoc.Error{}} = Undoc.Arcana.parse(<<0, 255>>, [])
