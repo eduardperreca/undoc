@@ -6,7 +6,11 @@ heading  the text is a heading
 order    the phrases come in this order
 text     the phrase is there, with words split at the end of a line put back together
 item     the phrase starts a line of its own, after a list marker or not
+
+Run it to download the files: python checks.py FILES
 """
+
+import hashlib, pathlib, sys, urllib.request
 
 A = "https://arxiv.org/pdf/"
 FILES = {
@@ -25,6 +29,35 @@ FILES = {
     "w4": ("https://www.irs.gov/pub/irs-prior/fw4--2024.pdf", "new"),
     "loper": ("https://www.supremecourt.gov/opinions/23pdf/22-451_7m58.pdf", "new"),
     "rfc9110": ("https://www.rfc-editor.org/rfc/rfc9110.pdf", "new"),
+    # Never used either, and not PDFs.
+    "census-pop": ("https://www2.census.gov/programs-surveys/popest/tables/2020-2023/state/totals/NST-EST2023-POP.xlsx", "office"),
+    "census-statab": ("https://www2.census.gov/library/publications/2011/compendia/statab/131ed/tables/12s0001.xls", "office"),
+    "calibre-demo": ("https://calibre-ebook.com/downloads/demos/demo.docx", "office"),
+    "pandoc-tables": ("https://github.com/jgm/pandoc/raw/main/test/docx/tables.docx", "office"),
+    "python-pptx": ("https://github.com/scanny/python-pptx/raw/master/features/steps/test_files/tbl-cell.pptx", "office"),
+    "odf-sample": ("https://github.com/jgm/pandoc/raw/main/test/odt/odt/simpleTableWithHeader.odt", "office"),
+}
+
+SHA256 = {
+    "attention": "bdfaa68d8984f0dc",
+    "bert": "5692a5514787a8c6",
+    "lora": "e9a0d3128767db61",
+    "adam": "eab9c73ae2ceda88",
+    "yolo": "54bcd2dd05dc6188",
+    "bitcoin": "b1674191a88ec5cd",
+    "apple-fy24q4": "af96460183304842",
+    "fomc-projections": "2811d15aface9e94",
+    "fomc-statement": "e5a3eb8cf61b90c2",
+    "ne555": "888b3cd9613bbd63",
+    "w4": "e60e3af7512073bf",
+    "loper": "12f5ea0750048867",
+    "rfc9110": "60b30efa10489008",
+    "census-pop": "aec49456a006a06b",
+    "census-statab": "f5181761dd92659a",
+    "calibre-demo": "269329fc7ae54b3f",
+    "pandoc-tables": "f91cb3d4c5505a59",
+    "python-pptx": "02df45aad4927c4c",
+    "odf-sample": "b41f58b9667788bf",
 }
 
 CHECKS = {
@@ -144,4 +177,50 @@ CHECKS = {
         ("item", "B.3. Changes from RFC 7231"),
         ("order", ["is a family of stateless", "HTTP hides the details of how a service is implemented", "servers do not need to be aware of each client's purpose"]),
     ],
+    "census-pop": [
+        ("row", ["United States", "331464948", "331526933", "332048977", "333271411", "334914895"]),
+        ("row", ["West", "78594982", "78661381", "78602026", "78759506", "78896805"]),
+        ("text", "Annual Estimates of the Resident Population for the United States, Regions, States, District of Columbia, and Puerto Rico"),
+    ],
+    "census-statab": [
+        ("row", ["1790 (August 2)", "3929214", "4.5", "(X)", "(X)", "891364", "864746", "24065"]),
+        ("row", ["1810 (August 6)", "7239881", "4.3"]),
+        ("text", "Revised to include adjustments for underenumeration in southern states; unrevised number is 38,558,371"),
+    ],
+    "calibre-demo": [
+        ("heading", "Demonstration of DOCX support in calibre"),
+        ("heading", "Text Formatting"),
+        ("heading", "Inline formatting"),
+        ("heading", "Paragraph level formatting"),
+        ("row", ["Pens", "3"]),
+        ("row", ["Highlighter", "2 colors"]),
+        ("order", ["This document demonstrates the ability", "To see the DOCX conversion in action", "This document has embedded the Ubuntu font family", "For the lovers of poetry amongst you"]),
+    ],
+    "pandoc-tables": [
+        ("heading", "A table, with and without a header row"),
+        ("row", ["Name", "Game", "Fame", "Blame"]),
+        ("row", ["Ryan Braun", "Baseball", "Moderate", "Steroids"]),
+        ("row", ["Sinple", "Table"]),
+        ("row", ["Multiparagraph", "Full"]),
+    ],
+    "python-pptx": [
+        ("row", ["having custom margins", "vert anchor is inherited", "vert anchor is top", "vert anchor is bottom"]),
+    ],
+    "odf-sample": [("row", ["A", "B", "C"]), ("row", ["1", "2", "3"])],
 }
+
+
+def fetch(folder):
+    folder = pathlib.Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, (url, _) in FILES.items():
+        path = folder / (name + (pathlib.Path(url).suffix if "arxiv" not in url else ".pdf"))
+        if not path.exists():
+            request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            path.write_bytes(urllib.request.urlopen(request, timeout=60).read())
+        if hashlib.sha256(path.read_bytes()).hexdigest()[:16] != SHA256[name]:
+            print("not the file the checks were written for:", path)
+
+
+if __name__ == "__main__":
+    fetch(sys.argv[1])

@@ -25,7 +25,7 @@ def rows(md):
 
 
 def number(c):
-    return re.sub(r"\s", "", c.replace("$", ""))
+    return re.sub(r"[\s,$]", "", c).lower()
 
 
 def has_row(cells, wanted):
@@ -70,12 +70,14 @@ def main(out, failed):
             text, lines = plain(md).lower(), md.splitlines()
             for c in checks:
                 ok = passed(c, md, text, lines)
-                for key in [("kind", c[0]), ("file", name), ("group", FILES[name][1]), ("all", "all")]:
+                group = FILES[name][1]
+                pdf = [("kind", c[0]), ("all", "all PDFs")] if group != "office" else []
+                for key in [("file", name), ("group", group)] + pdf:
                     n, of = score.get((tool, key), (0, 0))
                     score[tool, key] = (n + ok, of + 1)
                 if not ok:
                     bad.append(f"{tool:12} {name:17} {c[0]:8} {c[1]}")
-    keys = [("all", "all"), ("group", "new"), ("group", "seen")]
+    keys = [("all", "all PDFs"), ("group", "new"), ("group", "seen"), ("group", "office")]
     keys += [("kind", k) for k in KINDS] + [("file", f) for f in CHECKS]
     print("| | " + " | ".join(tools) + " |\n|" + " --- |" * (len(tools) + 1))
     for k in keys:
