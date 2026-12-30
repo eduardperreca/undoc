@@ -1547,6 +1547,24 @@ defmodule UndocTest do
     end
 
     @tag timeout: 15_000
+    test "a limit on the memory of the process holds for the pages of a pdf" do
+      content = "BT /F1 1 Tf #{String.duplicate("1 1 Td (1) Tj ", 200_000)} ET"
+      binary = pdf_page(content)
+
+      convert = fn limit ->
+        {_, ref} =
+          spawn_monitor(fn ->
+            Process.flag(:max_heap_size, %{size: limit, kill: true, error_logger: false})
+            exit({:done, elem(Undoc.convert(binary, max_size: 10_000_000), 0)})
+          end)
+
+        assert_receive {:DOWN, ^ref, _, _, reason}, 30_000
+        reason
+      end
+
+      assert convert.(4_000_000) == :killed
+    end
+
     test "pages laid out to be slow" do
       cell = fn {column, line} -> text(column * 30, 90_000 - line * 12, "ab1") end
 
