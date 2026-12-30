@@ -21,6 +21,7 @@ defmodule Undoc do
     * `convert_file!/2` and `convert!/2` - return the Markdown or raise
     * `Undoc.Error` - why a conversion failed
     * `Undoc.Arcana` - file parser for the Arcana RAG library
+    * `Undoc.Jido` - action that lets a Jido agent read documents
 
   ## Example
 

@@ -34,7 +34,7 @@ defmodule Undoc.MixProject do
           "CHANGELOG.md"
         ],
         groups_for_extras: [Guides: ~r"guides/"],
-        groups_for_modules: [Integrations: [Undoc.Arcana]],
+        groups_for_modules: [Integrations: [Undoc.Arcana, Undoc.Jido]],
         source_url: @source_url,
         source_ref: "v#{@version}"
       ]
@@ -46,6 +46,8 @@ defmodule Undoc.MixProject do
   defp deps do
     [
       {:floki, "~> 0.36"},
+      # For Undoc.Jido. Apps without Jido don't get it.
+      {:jido_action, "~> 2.5", optional: true},
       {:ex_doc, ">= 0.0.0", only: :dev, runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}
