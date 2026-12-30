@@ -1,9 +1,12 @@
 # Changelog
 
-## 0.10.0
+## 0.11.0
 
 - `Undoc.Jido` is an action for Jido 2: an agent reads documents part by part, only in
   the directories you allow.
+
+## 0.10.0
+
 - `Undoc.tables/1` gives the tables of a converted document as rows of cells, with
   their headings and page.
 - `Undoc.metadata/2` gives the title, the author and the dates of PDF, Office,
