@@ -32,12 +32,14 @@ After the first run:
 
 No check on a PDF was changed. One of them, on RFC 9110, fails for every tool: a line ends in `request/` and they all leave a space or a line break after it.
 
-## What undoc gets wrong
+## What undoc 0.11.0 got wrong
 
-- **Close columns of numbers end up in one cell.** In the NE555 datasheet, `MIN` and `MAX` become `–65 150`.
-- **A wide table with dashed rules is not seen as a table** (the Fed projections). The rows come out as lines of text, in order. xberg gets all of these rows right.
-- **Rows can be left out of the table they belong to**: the last two of a table in Attention Is All You Need, and two in the Apple results.
-- **Drawings with aligned labels can become tables**, as in the YOLO and Bitcoin papers. No check covers this.
+- Close columns of numbers ended up in one cell. In the NE555 datasheet, `MIN` and `MAX` became `–65 150`.
+- A table on its side came out as lines of text (the Fed projections). xberg gets all of these rows right.
+- Rows were left out of the table they belong to: the last two of a table in Attention Is All You Need, and two in the Apple results.
+- Drawings with aligned labels became tables, in the YOLO and Bitcoin papers. No check covers this.
+
+0.12.0 fixes these, except the drawing in the YOLO paper, and passes 89 of the 90 PDF checks. **Don't compare that number with the table above:** these files were used to make the fixes, so none of them is new to undoc any more.
 
 ## What this does not tell you
 
