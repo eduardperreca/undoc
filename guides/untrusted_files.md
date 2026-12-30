@@ -22,8 +22,11 @@ about it, and what is left to you.
 **Time.** A valid file can still be slow to read. Run the conversion in a task
 with a timeout, as in [Uploads in Phoenix](phoenix_uploads.md).
 
-**Memory.** Choose a `:max_size` that fits your server and the number of
-conversions that run at once:
+**Memory.** `:max_size` counts the bytes of the file once they are expanded. The
+memory to read them is more: up to 25 times as much for XML, and hundreds of times for
+a page of a PDF that is full of text. For uploads from strangers set `:max_heap_size`
+in the task too, as in the same guide. And choose a `:max_size` that fits your server
+and the number of conversions that run at once:
 
 ```elixir
 Undoc.convert(binary, max_size: 50_000_000)

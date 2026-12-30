@@ -2,7 +2,7 @@ defmodule UndocTest do
   use ExUnit.Case, async: true
   doctest Undoc
 
-  alias Undoc.Pdf.{Bidi, Cff}
+  alias Undoc.Pdf.{Bidi, Cff, Lzw}
 
   defp fixture(name), do: Undoc.convert_file!(Path.join("test/fixtures", name))
 
@@ -112,6 +112,11 @@ defmodule UndocTest do
                "3. a\n   * b\n   * c\n4. d"
     end
 
+    test "the caption of a table goes above it" do
+      assert html("<table><caption>Sales</caption><tr><td>a</td></tr></table>") ==
+               "Sales\n\n| a |\n| --- |"
+    end
+
     test "code keeps its layout and isn't escaped" do
       assert html("<p>a_b</p><pre><code>x_y = 1\n\n\n  z</code></pre>") ==
                "a\\_b\n\n```\nx_y = 1\n\n\n  z\n```"
@@ -142,6 +147,23 @@ defmodule UndocTest do
       """
 
       assert Undoc.convert!(docx(body)) == "**one phrase** plain added"
+    end
+
+    test "a picture in a text box comes once, and so does a text box in another" do
+      rels =
+        ~s(<Relationships><Relationship Id="r1" Type="a/image" Target="media/a.png"/></Relationships>)
+
+      box =
+        &"<w:p><w:r><w:drawing><w:txbxContent>#{&1}</w:txbxContent></w:drawing></w:r></w:p>"
+
+      body =
+        box.(
+          box.("<w:p><w:r><w:t>in</w:t></w:r></w:p>") <>
+            ~s(<w:p><w:r><w:drawing><blip r:embed="r1"/></w:drawing></w:r></w:p>)
+        )
+
+      assert Undoc.convert!(docx(body, [{"word/_rels/document.xml.rels", rels}])) ==
+               "in\n\n![](a.png)"
     end
 
     test "powers of ten keep their exponent" do
@@ -201,11 +223,23 @@ defmodule UndocTest do
       {"xl/s.xml",
        ~s(<x:worksheet xmlns:x="x"><x:sheetData><x:row><x:c r="A1" t="inlineStr"><x:is><x:t>h</x:t></x:is></x:c></x:row>) <>
          ~s(<x:row><x:c r="A2" s="1"><x:v>45658</x:v></x:c><x:c r="C2" s="2"><x:v>45658.75</x:v></x:c>) <>
-         ~s(<x:c r="D2" t="b"><x:v>1</x:v></x:c><x:c r="XFD2" s="3"><x:v>1.5</x:v></x:c></x:row></x:sheetData></x:worksheet>)}
+         ~s(<x:c r="B2" t="s"/><x:c r="D2" t="b"><x:v>1</x:v></x:c><x:c r="XFD2" s="3"><x:v>1.5</x:v></x:c></x:row></x:sheetData></x:worksheet>)}
     ]
 
     assert Undoc.convert!(zip(files)) ==
              "## S\n\n| h |  |  |  |\n| --- | --- | --- | --- |\n| 2025-01-01 | 2025-01-01 18:00:00 | TRUE | 1.5 |"
+  end
+
+  test "spreadsheet durations, and numbers that can't be dates" do
+    alias Undoc.Xlsx
+    assert Xlsx.date_kind(170, "[h]:mm") == :duration
+    assert Xlsx.date_kind(170, "[Red]0.00") == nil
+    assert Xlsx.date_kind(170, "[$-409]d\\-mmm") == :date
+    assert Xlsx.date(1.5, :duration, Xlsx.epoch("0")) == "36:00:00"
+    assert Xlsx.date(-0.25, :duration, Xlsx.epoch("0")) == "-6:00:00"
+    assert Xlsx.date(1.5, :date, Xlsx.epoch("0")) == "1900-01-01 12:00:00"
+    assert Xlsx.date(-1.0, :date, Xlsx.epoch("0")) == nil
+    assert Xlsx.date(1.0e300, :date, Xlsx.epoch("0")) == nil
   end
 
   describe "xls" do
@@ -696,6 +730,28 @@ defmodule UndocTest do
       assert Undoc.convert!(page.("/ToUnicode 10 0 R")) == "αx"
     end
 
+    test "streams compressed the old way, with LZW and with runs" do
+      lzw =
+        Base.decode16!("80108A8201791862201C880A866100A0D06987C46211314C28D42022952020")
+
+      for {filter, data} <- [
+            LZWDecode: lzw,
+            RunLengthDecode: <<30, "BT /F1 9 Tf (hihihihihihi) Tj ET", 128>>
+          ] do
+        page = pdf_page(data) |> String.replace("/Length", "/Filter /#{filter} /Length")
+        assert Undoc.convert!(page) == "hihihihihihi"
+      end
+
+      # A long run, which takes codes that are not in the table yet.
+      codes =
+        <<256::9, for(n <- [97 | Enum.to_list(258..400)], into: <<>>, do: <<n::9>>)::bitstring,
+          0::7>>
+
+      decode = &Lzw.decode(codes, &1)
+      assert decode.(100_000) == String.duplicate("a", div(144 * 145, 2))
+      assert_raise Undoc.Error, fn -> decode.(1000) end
+    end
+
     test "encrypted files and files without text are errors" do
       assert {:error, %{reason: :encrypted}} = Undoc.convert(pdf([], "/Encrypt 9 0 R"))
       assert {:error, %{reason: :no_text}} = Undoc.convert(pdf_page("0 0 m 9 9 l S"))
@@ -789,11 +845,24 @@ defmodule UndocTest do
     assert {:error, %{reason: :no_text}} = Undoc.convert_pages(kids.(""))
   end
 
+  test "the format is told from the start of the file" do
+    assert Undoc.convert!("PKI is about keys") == "PKI is about keys"
+    assert Undoc.convert!("\r\n" <> pdf_page("BT /F1 9 Tf (hi) Tj ET")) == "hi"
+
+    for start <- [
+          ~s(<?xml version="1.0"?>\n<!DOCTYPE html>),
+          "<!-- saved -->\n",
+          "<!DOCTYPE html>"
+        ],
+        do: assert(Undoc.convert!(start <> "<html><body><h1>T</h1></body></html>") == "# T")
+  end
+
   test "csv" do
     assert Undoc.convert!(~s(a;b\r\n"x;""1""\n2";y,z\r\n), format: :csv) ==
              ~s(| a | b |\n| --- | --- |\n| x;"1" 2 | y,z |)
 
     assert Undoc.convert!("", format: :csv) == ""
+    assert Undoc.convert!("a,b\r1,2\r", format: :csv) == "| a | b |\n| --- | --- |\n| 1 | 2 |"
   end
 
   test "rss and atom" do
@@ -837,6 +906,10 @@ defmodule UndocTest do
       assert Undoc.convert!(page) == text
     end
 
+    # A name that means nothing is no reason to fail.
+    page = ~s(<html><head><meta charset="windows-xyz"></head><body>caf\xE9</body></html>)
+    assert Undoc.convert!(page) == "café"
+
     # Its escape sequences give it away.
     assert Undoc.convert!("\e$BF|K\\8l\e(B ok") == "日本語 ok"
     # Unicode doesn't need the option, and the option doesn't spoil it.
@@ -871,8 +944,104 @@ defmodule UndocTest do
       liar = :binary.replace(bomb, <<5_000_000::little-32>>, <<10::little-32>>, [:global])
 
       assert_raise Undoc.Error, ~r/max_size/, fn ->
-        liar |> Undoc.Zip.open(1000) |> Undoc.Zip.read("a.txt")
+        liar |> Undoc.Zip.open(Undoc.Budget.new(1000)) |> Undoc.Zip.read("a.txt")
       end
+    end
+
+    test "the limit counts parts each time they are read, and files inside files together" do
+      chapter = String.duplicate("<p>hello</p>", 1000)
+
+      book = fn times ->
+        zip([
+          {"META-INF/container.xml", ~s(<container><rootfile full-path="b.opf"/></container>)},
+          {"b.opf",
+           ~s(<package><item id="c" href="c.html"/>#{String.duplicate(~s(<itemref idref="c"/>), times)}</package>)},
+          {"c.html", chapter}
+        ])
+      end
+
+      assert {:ok, _} = Undoc.convert(book.(2), max_size: 100_000)
+      assert {:error, %{reason: :too_large}} = Undoc.convert(book.(20), max_size: 100_000)
+
+      books = zip(for i <- 1..20, do: {"#{i}.epub", book.(1)})
+      assert {:error, %{reason: :too_large}} = Undoc.convert(books, max_size: 100_000)
+
+      # A stream that is large in the middle and empty at the end.
+      data = :zlib.compress(String.duplicate(<<0>>, 50_000))
+      form = "20 0 obj << /Subtype /Form /Filter [/Fl /Fl] /Length #{byte_size(data)} >> stream\n"
+
+      page =
+        String.duplicate("/F Do ", 20)
+        |> pdf_page()
+        |> String.replace("/Font <<", "/XObject << /F 20 0 R >> /Font <<")
+        |> String.replace("trailer", form <> data <> "\nendstream endobj\ntrailer")
+
+      assert {:error, %{reason: :no_text}} = Undoc.convert(page)
+      assert {:error, %{reason: :too_large}} = Undoc.convert(page, max_size: 100_000)
+    end
+
+    @tag timeout: 20_000
+    test "small tables that ask for millions of cells" do
+      many = &String.duplicate(&1, 20_000)
+
+      csv = Undoc.convert!(many.(",") <> "\n" <> many.("a\n"), format: :csv)
+      assert byte_size(csv) < 1_000_000
+      assert Undoc.convert!("a,b,c\nd", format: :csv) =~ "\n| d |  |  |"
+
+      row = &"<tr>#{&1}</tr>"
+      wide = row.(String.duplicate("<td colspan=100 rowspan=100>a</td>", 500))
+      html = "<table>#{wide}#{many.(row.("<td>b</td>"))}</table>"
+      assert byte_size(Undoc.convert!(html, format: :html)) < 100 * byte_size(html)
+
+      sheet = fn strings, rows ->
+        zip([
+          {"xl/workbook.xml",
+           ~s(<workbook><sheets><sheet name="S" r:id="a"/></sheets></workbook>)},
+          {"xl/_rels/workbook.xml.rels",
+           ~s(<Relationships><Relationship Id="a" Type="worksheet" Target="s.xml"/></Relationships>)},
+          {"xl/sharedStrings.xml", "<sst>#{strings}</sst>"},
+          {"xl/s.xml", "<worksheet><sheetData>#{rows}</sheetData></worksheet>"}
+        ])
+      end
+
+      column = fn n -> for <<c <- Integer.to_string(n)>>, into: "", do: <<c - ?0 + ?A>> end
+      cell = &~s(<row><c r="#{column.(&1)}" t="s"><v>0</v></c></row>)
+
+      diagonal = for n <- 100_000..120_000, into: "", do: cell.(n)
+
+      assert {:error, %{reason: :too_large}} =
+               Undoc.convert(sheet.("<si><t>a</t></si>", diagonal))
+
+      long = "<si><t>#{many.("long ")}</t></si>"
+      assert {:error, %{reason: :too_large}} = Undoc.convert(sheet.(long, many.(cell.(1))))
+    end
+
+    @tag timeout: 20_000
+    test "elements inside each other thousands of times" do
+      many = &String.duplicate(&1, 20_000)
+
+      html = Undoc.convert!(many.("<ul><li>a"), format: :html)
+      assert html =~ "* a\n  * a\n    * a"
+      assert length(String.split(html, "a")) == 20_001
+      assert byte_size(html) < 1_000_000
+
+      assert Undoc.convert!("<ol start=1#{many.("0")}><li>a</li></ol>", format: :html) == "1. a"
+      assert {:error, _} = Undoc.convert(docx(many.("<w:ins>") <> many.("</w:ins>")))
+
+      # A list that goes down a level in each item, and one list for each item.
+      item =
+        &~s(<w:p><w:pPr><w:numPr><w:ilvl w:val="#{&1}"/><w:numId w:val="#{&2}"/></w:numPr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>)
+
+      body = Enum.map_join(1..20_000, &(item.(&1, 1) <> item.(0, &1)))
+      assert byte_size(Undoc.convert!(docx(body))) < 1_000_000
+    end
+
+    test "a damaged file in an archive is left out" do
+      archive = zip([{"a.txt", "hello"}, {"b.txt", "world"}])
+      {at, _} = :binary.match(archive, "world")
+      {header, _} = archive |> binary_part(0, at) |> :binary.matches("PK") |> List.last()
+      <<before::binary-size(^header), _, rest::binary>> = archive
+      assert Undoc.convert!(before <> "X" <> rest) == "## File: a.txt\n\nhello"
     end
 
     test "a compressed pdf stream stops at the limit" do
@@ -902,6 +1071,63 @@ defmodule UndocTest do
       assert {:error, %{reason: :too_large}} = Undoc.convert(page, max_size: 10_000)
     end
 
+    # Each of these took minutes, or more memory than a computer has.
+    @tag timeout: 10_000
+    test "small pdfs that ask for a lot of work" do
+      # A page tree where each level names the next one twice.
+      tree = for n <- 10..60, do: {n, "<< /Kids [#{n + 1} 0 R #{n + 1} 0 R] >>"}
+      tree = pdf([{1, "<< /Type /Catalog /Pages 10 0 R >>"} | tree] ++ [{61, "<< >>"}])
+      assert {:error, %{reason: :no_text}} = Undoc.convert(tree)
+
+      # Objects in a comment, trailers in trailers, and numbers of many digits.
+      for junk <- ["%1 0 obj 1 ", "trailer<<", "1"] do
+        many = String.duplicate(junk, 200_000)
+        assert Undoc.convert!(pdf_page(text(50, 700, "hi")) <> "\n9 0 obj " <> many) == "hi"
+      end
+
+      # Compressed objects that are all the same one.
+      head = Enum.map_join(1000..5000, " ", &"#{&1} 0") <> " "
+      data = head <> "[" <> String.duplicate("1 ", 100_000) <> "]"
+      stream = "<< /Type /ObjStm /N 9 /First #{byte_size(head)} >> stream\n#{data}\nendstream"
+      page = String.replace(pdf_page(text(50, 700, "hi")), "trailer", "9 0 obj #{stream} trailer")
+      assert Undoc.convert!(page) == "hi"
+
+      # Ranges of codes, in the map to Unicode and in the widths.
+      map = "beginbfrange #{String.duplicate("<0000> <FFFF> <0041> ", 5000)} endbfrange"
+      widths = String.duplicate("0 65535 500 ", 5000)
+
+      font =
+        "<< /Subtype /Type0 /ToUnicode 9 0 R /DescendantFonts [<< /W [#{widths}] >>] >> endobj " <>
+          "9 0 obj << >> stream\n#{map}\nendstream"
+
+      assert Undoc.convert!(pdf_page("BT /F1 10 Tf <00000001> Tj ET", font)) == "AB"
+    end
+
+    @tag timeout: 15_000
+    test "pages laid out to be slow" do
+      cell = fn {column, line} -> text(column * 30, 90_000 - line * 12, "ab1") end
+
+      # A table with a diagonal of cells, and one with lines around none of them.
+      diagonal = for i <- 0..3000, column <- 0..2, into: "", do: cell.({i * 3 + column, i})
+      assert "ab1 ab1 ab1\n" <> _ = Undoc.convert!(pdf_page(diagonal))
+
+      lines =
+        for i <- 0..700, into: "0 0 m 7000 0 l S 0 0 m 0 7000 l S\n" do
+          "#{i * 10} 0 m #{i * 10} 1 l S 0 #{i * 10} m 1 #{i * 10} l S\n"
+        end
+
+      cells = for i <- 0..4000, into: "", do: text(6000 + rem(i, 90) * 10, 100 + i, "a")
+      assert Undoc.convert!(pdf_page(lines <> cells)) =~ "a"
+
+      # A long word, and vowel signs over as many letters.
+      word = "BT /F1 10 Tf 0 90 Td (#{String.duplicate("a", 60_000)}) Tj ET\n"
+      split = text(0, 50, "well-") <> text(0, 38, "known")
+      assert Undoc.convert!(pdf_page(word <> split)) =~ ~r/a\n\nwellknown\z/
+
+      letters = visual(String.duplicate("א", 10_000))
+      assert byte_size(Bidi.text(letters ++ Enum.map(letters, &%{&1 | text: "\u05B8"}))) == 40_000
+    end
+
     test "entities are not expanded" do
       body = "<w:p><w:r><w:t>&e;</w:t></w:r></w:p>"
 
@@ -927,6 +1153,15 @@ defmodule UndocTest do
           assert tag in [:ok, :error]
         end
       end
+    end
+
+    @tag timeout: 10_000
+    test "long runs of spaces and of comments" do
+      spaces = String.duplicate(" ", 200_000)
+      assert Undoc.convert!("<pre>a#{spaces}b</pre>", format: :html) == "```\na#{spaces}b\n```"
+      assert Undoc.convert!(~s("a#{spaces}b\nc"), format: :csv) =~ "b c |"
+      comments = String.duplicate("<!---->", 142)
+      assert Undoc.convert!(comments <> "x") == comments <> "x"
     end
 
     test "missing and unsupported files" do

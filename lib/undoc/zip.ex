@@ -3,24 +3,27 @@ defmodule Undoc.Zip do
   # OTP's :zip lists the archive. Entries are inflated here because :zip.unzip
   # trusts the sizes in the header, and a zip bomb lies about them.
 
-  def open(binary, max_size) do
+  alias Undoc.Budget
+
+  def open(binary, budget) do
     case :zip.list_dir(binary) do
       {:ok, entries} ->
         files =
           for {:zip_file, name, info, _comment, offset, packed} <- entries,
               do: {to_string(name), {elem(info, 1), offset, packed}}
 
-        check_size(files, max_size)
-        %{binary: binary, order: Enum.map(files, &elem(&1, 0)), files: Map.new(files)}
+        check_size(files, Budget.left(budget))
+        order = Enum.map(files, &elem(&1, 0))
+        %{binary: binary, budget: budget, order: order, files: Map.new(files)}
 
       {:error, reason} ->
         raise Undoc.Error, reason: {:malformed, reason}
     end
   end
 
-  defp check_size(files, max_size) do
+  defp check_size(files, left) do
     total = Enum.sum(for {_name, {size, _, _}} <- files, do: size)
-    if total > max_size, do: raise(Undoc.Error, reason: :too_large)
+    if total > left, do: raise(Undoc.Error, reason: :too_large)
   end
 
   def names(zip), do: zip.order
@@ -31,8 +34,13 @@ defmodule Undoc.Zip do
 
   def read(zip, name) do
     case zip.files do
-      %{^name => entry} -> read_entry(zip.binary, entry)
-      _ -> nil
+      %{^name => entry} ->
+        data = read_entry(zip.binary, entry)
+        Budget.spend(zip.budget, :read, byte_size(data))
+        data
+
+      _ ->
+        nil
     end
   end
 

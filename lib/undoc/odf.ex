@@ -4,7 +4,7 @@ defmodule Undoc.Odf do
   # Turns them into HTML nodes and renders those, like Undoc.Docx.
 
   import Undoc.Xml, only: [attr: 2, children: 2, child: 2, find: 2, text_of: 1]
-  alias Undoc.{Html, Images, Package, Table, Zip}
+  alias Undoc.{Budget, Html, Images, Package, Table, Zip}
 
   # Deleted text, comments, declarations and the templates of indexes.
   @skip ~w(tracked-changes annotation annotation-end sequence-decls variable-decls
@@ -23,7 +23,7 @@ defmodule Undoc.Odf do
 
     case body do
       {"text", _, _} -> text(body, context)
-      {"spreadsheet", _, _} -> sheets(body, opts[:max_size])
+      {"spreadsheet", _, _} -> sheets(body, opts[:budget])
       _ -> body |> slides(context) |> Enum.join("\n\n")
     end
   end
@@ -35,7 +35,7 @@ defmodule Undoc.Odf do
   end
 
   defp open(binary, opts) do
-    zip = Zip.open(binary, opts[:max_size])
+    zip = Zip.open(binary, opts[:budget])
 
     if zip |> Package.xml("META-INF/manifest.xml") |> find("encryption-data") != [],
       do: raise(Undoc.Error, reason: :encrypted)
@@ -53,7 +53,9 @@ defmodule Undoc.Odf do
       lists: Map.merge(list_styles(named), list_styles(automatic)),
       notes: note_marks(body),
       # Whether text counts here, or is only the layout of the XML.
-      inline?: false
+      inline?: false,
+      max_repeat: @max_repeat,
+      object?: false
     }
 
     {body, context}
@@ -254,24 +256,25 @@ defmodule Undoc.Odf do
   defp entries([content | rest], acc), do: entries(rest, [{"li", [], content} | acc])
   defp entries([], acc), do: Enum.reverse(acc)
 
-  defp table(table, context) do
-    context = %{context | inline?: false}
+  defp table(table, %{max_repeat: most} = context) do
+    # In a table in a cell nothing repeats, or each level would multiply the last.
+    context = %{context | inline?: false, max_repeat: 1}
 
     rows =
-      for row <- rows(table), _ <- 1..repeat(row, "rows", @max_repeat) do
+      for row <- rows(table) do
         # A covered cell has nothing: the span of another one covers it.
         cells =
-          for cell <- children(row, "table-cell"),
-              _ <- 1..repeat(cell, "columns", @max_repeat) do
+          for cell <- children(row, "table-cell") do
             colspan = attr(cell, "table:number-columns-spanned") || "1"
             rowspan = attr(cell, "table:number-rows-spanned") || "1"
-            {"td", [{"colspan", colspan}, {"rowspan", rowspan}], nodes(cell, context)}
+            td = {"td", [{"colspan", colspan}, {"rowspan", rowspan}], nodes(cell, context)}
+            List.duplicate(td, repeat(cell, "columns", most))
           end
 
-        {"tr", [], cells}
+        List.duplicate({"tr", [], Enum.concat(cells)}, repeat(row, "rows", most))
       end
 
-    {"table", [], rows}
+    {"table", [], Enum.concat(rows)}
   end
 
   # Rows can be in groups, but those of a table in a cell are not of this one.
@@ -311,7 +314,10 @@ defmodule Undoc.Odf do
     end
   end
 
-  # Charts keep their data as a table, and formulas the text they were typed as.
+  # Charts keep their data as a table, and formulas the text they were typed as. An
+  # object in the table of a chart could be the chart itself.
+  defp object(_href, %{object?: true}), do: []
+
   defp object(href, context) do
     path = Path.join(String.trim_leading(href, "./"), "content.xml")
 
@@ -325,6 +331,7 @@ defmodule Undoc.Odf do
 
       content ->
         chart = child(content, ["body", "chart", "chart"])
+        context = %{context | object?: true}
         title = chart |> child("title") |> text_of() |> String.trim()
         heading = if title == "", do: "Chart", else: "Chart: " <> title
 
@@ -393,50 +400,43 @@ defmodule Undoc.Odf do
 
   # Sheets
 
-  defp sheets(body, max_size) do
-    {sheets, _left} =
-      body
-      |> children("table")
-      |> Enum.map_reduce(max_size, fn sheet, left ->
-        {rows, left} = sheet |> rows() |> Enum.flat_map_reduce(left, &sheet_row/2)
-        {"## #{attr(sheet, "table:name")}\n\n#{Table.sparse(rows)}", left}
-      end)
-
-    Enum.join(sheets, "\n\n")
+  defp sheets(body, budget) do
+    body
+    |> children("table")
+    |> Enum.map_join("\n\n", fn sheet ->
+      rows = sheet |> rows() |> Enum.flat_map(&sheet_row(&1, budget))
+      Table.sheet(attr(sheet, "table:name"), rows, budget)
+    end)
   end
 
   # Rows and cells say how often they repeat, up to the end of the sheet when they
   # are empty. A few bytes could ask for a huge table, so that is counted.
-  defp sheet_row(row, left) do
-    {cells, _column, left} =
+  defp sheet_row(row, budget) do
+    {cells, _column} =
       row
       |> elem(2)
       |> Enum.filter(&match?({tag, _, _} when tag in ~w(table-cell covered-table-cell), &1))
-      |> Enum.reduce({%{}, 1, left}, fn cell, {acc, column, left} ->
+      |> Enum.reduce({%{}, 1}, fn cell, {acc, column} ->
         times = min(repeat(cell, "columns", @max_columns), max(@max_columns - column + 1, 1))
         text = cell |> value() |> String.trim()
 
         if text == "" do
-          {acc, column + times, left}
+          {acc, column + times}
         else
-          left = spend(left, times * (byte_size(text) + 3))
-
-          {Enum.reduce(column..(column + times - 1), acc, &Map.put(&2, &1, text)), column + times,
-           left}
+          Budget.spend(budget, :made, times * (byte_size(text) + 3))
+          {Enum.reduce(column..(column + times - 1), acc, &Map.put(&2, &1, text)), column + times}
         end
       end)
 
     if cells == %{} do
-      {[], left}
+      []
     else
       size = Enum.sum(for {_, text} <- cells, do: byte_size(text) + 3)
       times = repeat(row, "rows", @max_rows)
-      {List.duplicate(cells, times), spend(left, size * (times - 1))}
+      Budget.spend(budget, :made, size * (times - 1))
+      List.duplicate(cells, times)
     end
   end
-
-  defp spend(left, bytes) when bytes > left, do: raise(Undoc.Error, reason: :too_large)
-  defp spend(left, bytes), do: left - bytes
 
   defp value(cell) do
     case attr(cell, "office:value-type") || attr(cell, "calcext:value-type") do

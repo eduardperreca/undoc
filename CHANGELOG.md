@@ -14,6 +14,22 @@
 - In PDFs, "3.1 Setup" is a level below "3 Results" also when both are set in the
   same size. Titles in small capitals are headings, and words split between the two
   lines of a title are joined.
+- PDFs compressed with LZW or RunLength are read. They used to give `:no_text`.
+- **Security.** `Undoc.Arcana` could read any file of the server when the bytes of an
+  upload were the path of that file. It now reads only documents from a path, and
+  nothing from the disk with `binary: true`. See its docs if people you don't trust
+  upload files.
+- **Security.** Many small files made to take minutes or gigabytes now convert quickly
+  or give an error. `:max_size` counts a part each time it is used, and files in an
+  archive together. The guides show how to limit memory too.
+- XML with more than 256 elements inside each other is `:malformed`, and HTML deeper
+  than 200 keeps only its text.
+- These files no longer fail as a whole: `.xlsx` with an empty shared string, pages in
+  an unknown charset, text that starts with "PK", PDFs after an empty line, and
+  archives with a damaged file in them.
+- Durations in spreadsheets (`36:00:00`), CSV with the line ends of old Macs, captions
+  of HTML tables, and XHTML without a file name come out right. Pictures in a Word text
+  box come out once.
 
 ## 0.8.0
 

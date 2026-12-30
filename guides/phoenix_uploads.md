@@ -3,21 +3,31 @@
 Converting what a user uploads takes three decisions: how large a file may be,
 how long a conversion may take, and what to tell the user when it fails.
 
-## A conversion with a time limit
+## A conversion with limits
 
-`:max_size` limits the memory a compressed file can expand to. It doesn't limit
-time, so run the conversion in a task that you can stop:
+`:max_size` limits what a compressed file can expand to. It doesn't limit time, and
+memory only in part: what is made from a page can take a hundred times its size. So
+run the conversion in a task that you can stop, and that stops by itself when it takes
+too much memory. It needs `{Task.Supervisor, name: MyApp.Tasks}` in your application,
+so that it can die alone:
 
 ```elixir
 defmodule MyApp.Documents do
   @timeout :timer.seconds(30)
+  # 1 GB, in words of 8 bytes.
+  @max_heap %{size: 125_000_000, kill: true, include_shared_binaries: true}
 
   def to_markdown(binary) do
-    task = Task.async(fn -> Undoc.convert(binary, max_size: 50_000_000) end)
+    task =
+      Task.Supervisor.async_nolink(MyApp.Tasks, fn ->
+        Process.flag(:max_heap_size, @max_heap)
+        Undoc.convert(binary, max_size: 50_000_000)
+      end)
 
     case Task.yield(task, @timeout) || Task.shutdown(task, :brutal_kill) do
       {:ok, {:ok, markdown}} -> {:ok, markdown}
       {:ok, {:error, error}} -> {:error, message(error)}
+      {:exit, _killed} -> {:error, "The document takes too much memory."}
       nil -> {:error, "The document takes too long to read."}
     end
   end

@@ -15,7 +15,7 @@ defmodule Undoc.Epub do
   ]
 
   def convert(binary, opts) do
-    zip = Zip.open(binary, opts[:max_size])
+    zip = Zip.open(binary, opts[:budget])
 
     opf_path =
       zip
@@ -44,9 +44,7 @@ defmodule Undoc.Epub do
 
   defp image_text(zip, path, images) do
     fn src ->
-      # URI.decode/1 raises on a "%" that is only a character.
-      src = if src =~ ~r/%(?![0-9a-f]{2})/i, do: src, else: URI.decode(src)
-      image = Package.resolve(path, src)
+      image = Package.resolve(path, URI.decode(src))
       Images.text(images, image, fn -> Zip.read(zip, image) end)
     end
   end

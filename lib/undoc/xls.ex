@@ -45,20 +45,21 @@ defmodule Undoc.Xls do
       )
 
     styles = context.styles |> Enum.reverse() |> Enum.with_index()
-    dates = for {id, i} <- styles, Xlsx.date?(id, context.formats[id]), into: MapSet.new(), do: i
+    dates = for {id, i} <- styles, into: %{}, do: {i, Xlsx.date_kind(id, context.formats[id])}
     context = Map.put(context, :dates, dates)
 
-    Enum.map_join(Enum.reverse(context.sheets), "\n\n", fn {name, offset} ->
-      "## #{name}\n\n" <> (book |> from(offset) |> records() |> rows(context) |> Table.sparse())
+    # Two names for one sheet are not something Excel writes.
+    context.sheets
+    |> Enum.reverse()
+    |> Enum.uniq_by(&elem(&1, 1))
+    |> Enum.map_join("\n\n", fn {name, offset} ->
+      Table.sheet(name, book |> from(offset) |> records() |> rows(context), opts[:budget])
     end)
   end
 
   defp malformed, do: raise(Undoc.Error, reason: {:malformed, :xls})
 
-  defp from(binary, at) when at <= byte_size(binary),
-    do: binary_part(binary, at, byte_size(binary) - at)
-
-  defp from(_binary, _at), do: ""
+  defp from(binary, at), do: binary_slice(binary, at..-1//1)
 
   # The records up to the end of the workbook or the sheet. Charts in a sheet have
   # records of their own inside, which are left out.
@@ -333,8 +334,10 @@ defmodule Undoc.Xls do
   defp number(nil, _style, _context), do: ""
 
   defp number(value, style, context) do
+    kind = context.dates[style]
+
     cond do
-      style in context.dates -> Xlsx.date(value, context.epoch)
+      text = kind && Xlsx.date(value, kind, context.epoch) -> text
       is_float(value) and abs(value) < 1.0e15 and trunc(value) == value -> "#{trunc(value)}"
       true -> "#{value}"
     end

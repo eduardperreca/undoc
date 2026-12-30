@@ -148,16 +148,41 @@ defmodule Undoc.Pdf.Bidi do
     if marks == [] or letters == [] do
       runs
     else
-      by_letter = Enum.group_by(marks, fn mark -> Enum.min_by(letters, &distance(&1, mark)) end)
+      by_letter =
+        letters
+        |> Enum.uniq_by(&middle/1)
+        |> nearest(marks)
+        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
       for letter <- letters do
-        marks = by_letter |> Map.get(letter, []) |> Enum.map_join(& &1.text)
+        marks =
+          by_letter |> Map.get(letter, []) |> Enum.sort_by(& &1.x) |> Enum.map_join(& &1.text)
+
         %{letter | text: letter.text <> marks}
       end
     end
   end
 
-  defp distance(a, b), do: abs(a.x + a.width / 2 - b.x - b.width / 2)
+  # The letter nearest to each mark, as [{letter, mark}], in one pass from the left.
+  defp nearest(letters, marks) do
+    {pairs, _} =
+      marks
+      |> Enum.sort_by(&middle/1)
+      |> Enum.map_reduce(Enum.sort_by(letters, &middle/1), fn mark, letters ->
+        [letter | _] = letters = skip_to(letters, middle(mark))
+        {{letter, mark}, letters}
+      end)
+
+    pairs
+  end
+
+  defp skip_to([a, b | rest] = letters, at) do
+    if abs(middle(b) - at) < abs(middle(a) - at), do: skip_to([b | rest], at), else: letters
+  end
+
+  defp skip_to(letters, _at), do: letters
+
+  defp middle(run), do: run.x + run.width / 2
 
   # Adds the spaces that are only a gap, while the runs are still as they look.
   defp spaced([first | rest]) do

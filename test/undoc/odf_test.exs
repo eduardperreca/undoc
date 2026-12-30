@@ -106,6 +106,26 @@ defmodule Undoc.OdfTest do
     assert {:error, %{reason: :too_large}} = Undoc.convert(odf("spreadsheet", body))
   end
 
+  @tag timeout: 10_000
+  test "tables that repeat in tables, and a chart that holds itself" do
+    nested =
+      Enum.reduce(1..5, "<text:p>x</text:p>", fn _, inner ->
+        ~s(<table:table><table:table-row table:number-rows-repeated="100">) <>
+          ~s(<table:table-cell table:number-columns-repeated="100">#{inner}</table:table-cell></table:table-row></table:table>)
+      end)
+
+    assert byte_size(Undoc.convert!(odf("text", nested))) < 1_000_000
+
+    frame = ~s(<text:p><draw:frame><draw:object xlink:href="./O"/></draw:frame></text:p>)
+
+    chart =
+      "<d><body><chart><chart><table><table-row><table-cell><p>1</p>#{String.replace(frame, ~r/(text|draw):/, "")}" <>
+        "</table-cell></table-row></table></chart></chart></body></d>"
+
+    assert Undoc.convert!(odf("text", frame, files: [{"O/content.xml", chart}])) ==
+             "### Chart\n\n| 1 |\n| --- |"
+  end
+
   test "slides, with the title first and the notes last" do
     frame =
       &~s(<draw:frame svg:y="#{&2}cm" #{&3}><draw:text-box><text:p>#{&1}</text:p></draw:text-box></draw:frame>)

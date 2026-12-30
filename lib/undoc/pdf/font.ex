@@ -224,6 +224,10 @@ defmodule Undoc.Pdf.Font do
              end
            )
 
+  # As many as two bytes can name. A range takes a few bytes to ask for all of them,
+  # and a file can ask again and again.
+  @max_codes 0x10000
+
   # `get` follows a reference, `decode` gives the bytes of a stream.
   def load(dict, get, decode) do
     cmap =
@@ -235,7 +239,7 @@ defmodule Undoc.Pdf.Font do
     case dict["Subtype"] do
       {:name, "Type0"} ->
         descendant = dict["DescendantFonts"] |> get.() |> List.wrap() |> List.first() |> get.()
-        widths = descendant["W"] |> get.() |> cid_widths(get, %{})
+        widths = descendant["W"] |> get.() |> cid_widths(get, %{}, @max_codes)
         ordering = ordering(descendant, get)
         codec = dict["Encoding"] |> get.() |> encoding_name() |> Cid.codec(ordering)
 
@@ -444,58 +448,57 @@ defmodule Undoc.Pdf.Font do
   defp standard_widths(_), do: {@metrics.helvetica, 556}
 
   # [first [w w w] first last w ...]
-  defp cid_widths([first, second | rest], get, acc) do
+  defp cid_widths([first, second | rest], get, acc, left) do
     case {get.(second), rest} do
       {widths, _} when is_list(widths) ->
         acc = widths |> Enum.map(get) |> Enum.with_index(first) |> Enum.reduce(acc, &put_width/2)
-        cid_widths(rest, get, acc)
+        cid_widths(rest, get, acc, left)
 
-      {last, [width | rest]} when is_integer(last) and (last - first) in 0..0xFFFF ->
-        cid_widths(rest, get, Enum.reduce(first..last, acc, &Map.put(&2, &1, width)))
+      {last, [width | rest]} when is_integer(last) and (last - first) in 0..left//1 ->
+        acc = Enum.reduce(first..last, acc, &Map.put(&2, &1, width))
+        cid_widths(rest, get, acc, left - (last - first) - 1)
 
       _ ->
         acc
     end
   end
 
-  defp cid_widths(_, _get, acc), do: acc
+  defp cid_widths(_, _get, acc, _left), do: acc
 
   defp put_width({width, code}, acc), do: Map.put(acc, code, width)
 
   # A ToUnicode CMap, as %{code => text}.
-  defp cmap(data), do: data |> Parser.tokens() |> cmap([], %{})
+  defp cmap(data) do
+    data
+    |> Parser.tokens()
+    |> cmap([], [])
+    |> Enum.reverse()
+    |> Stream.flat_map(&pairs/1)
+    |> Stream.take(@max_codes)
+    |> Map.new()
+  end
 
   defp cmap([{:op, "beginbfchar"} | rest], _, acc), do: cmap(rest, [], acc)
   defp cmap([{:op, "beginbfrange"} | rest], _, acc), do: cmap(rest, [], acc)
 
-  defp cmap([{:op, "endbfchar"} | rest], args, acc) do
-    pairs = args |> Enum.reverse() |> Enum.chunk_every(2, 2, :discard)
-
-    acc =
-      for [{:string, code}, {:string, text}] <- pairs, into: acc do
-        {:binary.decode_unsigned(code), utf16(text)}
-      end
-
-    cmap(rest, [], acc)
-  end
-
-  defp cmap([{:op, "endbfrange"} | rest], args, acc) do
-    ranges = args |> Enum.reverse() |> Enum.chunk_every(3, 3, :discard)
-
-    acc =
-      for [{:string, first}, {:string, last}, target] <- ranges,
-          first = :binary.decode_unsigned(first),
-          last = min(:binary.decode_unsigned(last), first + 0xFFFF),
-          last >= first,
-          pair <- range(first..last, target),
-          into: acc,
-          do: pair
-
-    cmap(rest, [], acc)
-  end
+  defp cmap([{:op, "endbfchar"} | rest], args, acc), do: cmap(rest, [], groups(args, 2, acc))
+  defp cmap([{:op, "endbfrange"} | rest], args, acc), do: cmap(rest, [], groups(args, 3, acc))
 
   defp cmap([token | rest], args, acc), do: cmap(rest, [token | args], acc)
   defp cmap([], _args, acc), do: acc
+
+  defp groups(args, size, acc),
+    do: args |> Enum.reverse() |> Enum.chunk_every(size, size, :discard) |> Enum.reverse(acc)
+
+  defp pairs([{:string, code}, {:string, text}]),
+    do: [{:binary.decode_unsigned(code), utf16(text)}]
+
+  defp pairs([{:string, first}, {:string, last}, target]) do
+    first = :binary.decode_unsigned(first)
+    range(first..:binary.decode_unsigned(last)//1, target)
+  end
+
+  defp pairs(_junk), do: []
 
   defp range(codes, targets) when is_list(targets) do
     for {code, {:string, text}} <- Enum.zip(codes, targets), do: {code, utf16(text)}
@@ -505,7 +508,7 @@ defmodule Undoc.Pdf.Font do
   defp range(codes, {:string, text}) when byte_size(text) >= 2 do
     prefix = binary_part(text, 0, byte_size(text) - 2)
     <<start::16>> = binary_part(text, byte_size(text), -2)
-    for code <- codes, do: {code, utf16(<<prefix::binary, start + code - codes.first::16>>)}
+    Stream.map(codes, &{&1, utf16(<<prefix::binary, start + &1 - codes.first::16>>)})
   end
 
   defp range(_codes, _target), do: []

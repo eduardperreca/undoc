@@ -74,7 +74,17 @@ defmodule Undoc.Pdf.Table do
 
     # One box, or a row of them, is more often a frame than a table.
     if vertical != [] and horizontal != [] and length(xs) >= 3 and length(ys) >= 3,
-      do: %{xs: xs, ys: ys, horizontal: horizontal, vertical: vertical}
+      do: %{xs: xs, ys: ys, rows: spaces(ys, horizontal), columns: spaces(xs, vertical)}
+  end
+
+  # The rows, or the columns, between the positions: the middle of each, and from
+  # where to where there is a line before it.
+  defp spaces(positions, edges) do
+    for [at, next] <- Enum.chunk_every(positions, 2, 1, :discard) do
+      {(at + next) / 2,
+       for({_, line, from, to} <- edges, abs(line - at) <= @snap, do: {from, to})}
+    end
+    |> List.to_tuple()
   end
 
   defp ends([]), do: []
@@ -171,16 +181,21 @@ defmodule Undoc.Pdf.Table do
   defp figure?({_y, text}), do: number?(text) or text =~ ~r/\A[-–—.…]+\z/u
 
   defp rows_at(baselines, cells) do
-    baselines = baselines |> cluster() |> Enum.reverse()
+    {rows, _below} =
+      baselines
+      |> cluster()
+      |> Enum.reverse()
+      |> Enum.map_reduce(cells, fn y, cells ->
+        split =
+          Map.new(cells, fn {c, lines} ->
+            {c, Enum.split_while(lines, &(elem(&1, 0) >= y - @snap))}
+          end)
 
-    for {above, y} <- Enum.zip([nil | baselines], baselines),
-        do: Map.new(cells, fn {c, lines} -> {c, beside(lines, above, y)} end)
-  end
+        {Map.new(split, fn {c, {beside, _}} -> {c, Enum.map_join(beside, " ", &elem(&1, 1))} end),
+         Map.new(split, fn {c, {_, below}} -> {c, below} end)}
+      end)
 
-  defp beside(lines, above, y) do
-    lines
-    |> Enum.filter(fn {at, _} -> at >= y - @snap and (above == nil or at < above - @snap) end)
-    |> Enum.map_join(" ", &elem(&1, 1))
+    rows
   end
 
   # Some tables draw lines around the header only. When all the cells of a row
@@ -251,26 +266,17 @@ defmodule Undoc.Pdf.Table do
 
   # Where no line separates two cells they are one, named by its top left.
   defp merged(row, column, grid) do
-    y = (Enum.at(grid.ys, row) + Enum.at(grid.ys, row + 1)) / 2
-    x = (Enum.at(grid.xs, column) + Enum.at(grid.xs, column + 1)) / 2
+    {y, above} = elem(grid.rows, row)
+    {x, before} = elem(grid.columns, column)
 
     cond do
-      column > 0 and not line?(grid.vertical, Enum.at(grid.xs, column), y) ->
-        merged(row, column - 1, grid)
-
-      row > 0 and not line?(grid.horizontal, Enum.at(grid.ys, row), x) ->
-        merged(row - 1, column, grid)
-
-      true ->
-        {row, column}
+      column > 0 and not crossed?(before, y) -> merged(row, column - 1, grid)
+      row > 0 and not crossed?(above, x) -> merged(row - 1, column, grid)
+      true -> {row, column}
     end
   end
 
-  defp line?(edges, position, across) do
-    Enum.any?(edges, fn {_, at, from, to} ->
-      abs(at - position) <= @snap and across >= from and across <= to
-    end)
-  end
+  defp crossed?(lines, at), do: Enum.any?(lines, fn {from, to} -> at >= from and at <= to end)
 
   # Tables without lines: rows of at least three short texts that share columns.
   # Two rows are enough when there are more columns.
@@ -378,8 +384,15 @@ defmodule Undoc.Pdf.Table do
 
   defp line_text(runs) do
     text = if Enum.any?(runs, &Bidi.rtl?(&1.text)), do: Bidi.text(runs), else: ltr_text(runs)
-    text |> String.replace(~r/\s+/u, " ") |> String.trim()
+    if tidy?(text), do: text, else: text |> String.replace(~r/\s+/u, " ") |> String.trim()
   end
+
+  # Words of plain letters with one space between them, which most cells are.
+  defp tidy?(<<c, " ", d, rest::binary>>) when c in ?!..?~ and d in ?!..?~,
+    do: tidy?(<<d, rest::binary>>)
+
+  defp tidy?(<<c, rest::binary>>) when c in ?!..?~, do: tidy?(rest)
+  defp tidy?(rest), do: rest == ""
 
   defp ltr_text([first | rest]) do
     {text, _} =
@@ -555,8 +568,8 @@ defmodule Undoc.Pdf.Table do
           first <= least,
           {{_, to}, last} <- indexed,
           last >= most,
-          Enum.all?(first..last, &(&1 in touched or &1 not in taken)),
           abs((from + to) / 2 - middle) <= title.size * 1.5,
+          Enum.all?(first..last, &(&1 in touched or &1 not in taken)),
           do: Enum.to_list(first..last)
 
     Enum.max_by(groups, &length/1, fn -> nil end)
@@ -567,18 +580,20 @@ defmodule Undoc.Pdf.Table do
     columns = columns(cells)
     lengths = cells |> Enum.map(&String.length(&1.text)) |> Enum.sort()
 
-    # Two texts of a line in one column mean that the columns aren't real, and
-    # long texts mean prose set in columns.
+    # Two texts of a line in one column mean that the columns aren't real, long
+    # texts mean prose set in columns, and labels of a diagram leave most of the
+    # grid empty.
     table? =
       length(columns) >= @min_columns and length(lines) + length(columns) >= 6 and
         List.last(lengths) <= @max_cell and
         Enum.at(lengths, div(length(lengths), 2)) <= @max_typical_cell and
         Enum.count(lines, &(length(&1) >= @min_columns)) >= 2 and
+        length(cells) * 2 > length(lines) * length(columns) and
         Enum.all?(lines, fn line -> line |> Enum.map(&column(&1, columns)) |> unique?() end)
 
     with true <- table?,
          rows = aligned_rows(lines, columns),
-         true <- filled?(rows) and telling?(rows, false) and not formula?(rows) do
+         true <- telling?(rows, false) and not formula?(rows) do
       {columns, rows}
     else
       _ -> nil

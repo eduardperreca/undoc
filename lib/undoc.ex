@@ -31,7 +31,8 @@ defmodule Undoc do
 
     * `:format` - skip detection and use this format.
     * `:max_size` - the most bytes a compressed file may expand to, 256 MiB by
-      default. Files over the limit return an error with reason `:too_large`.
+      default. Files over the limit return an error with reason `:too_large`. A part
+      counts each time it is used, and files inside a file count together.
     * `:charset` - the encoding of text that isn't Unicode and doesn't say what it
       is, such as `"windows-1251"` or `"shift_jis"`. It is `"windows-1252"`, for
       Western European languages, by default.
@@ -43,7 +44,8 @@ defmodule Undoc do
           Undoc.convert_file("scan.pdf", images: fn image -> MyApp.OCR.read(image.data) end)
   """
 
-  alias Undoc.{Charset, Chunks, Csv, Docx, Eml, Epub, Feed, Html, Images, Msg, Notebook, Odf, Ole}
+  alias Undoc.{Budget, Charset, Chunks, Csv, Docx, Eml, Epub, Feed, Html, Images, Msg}
+  alias Undoc.{Notebook, Odf, Ole}
   alias Undoc.{Pdf, Pptx, Text, Xls, Xlsx, Zip}
 
   @typedoc """
@@ -204,6 +206,8 @@ defmodule Undoc do
   # A mistake in the options is a bug of the caller, so it raises.
   defp options!(opts) do
     opts = Keyword.validate!(opts, [:format, :images, :charset, :password, max_size: @max_size])
+    {max_size, opts} = Keyword.pop!(opts, :max_size)
+    opts = Keyword.put(opts, :budget, Budget.new(max_size))
 
     if label = opts[:charset] do
       name = Charset.name(label) || raise ArgumentError, "unknown charset: #{inspect(label)}"
@@ -237,7 +241,7 @@ defmodule Undoc do
   end
 
   defp run(binary, :zip, opts) do
-    zip = Zip.open(binary, opts[:max_size])
+    zip = Zip.open(binary, opts[:budget])
 
     zip
     |> Zip.names()
@@ -265,7 +269,7 @@ defmodule Undoc do
   # Files that can't be converted are left out, like MarkItDown does. Archives
   # inside archives are too: recursing into them is how zip bombs multiply. Mail
   # in an archive or in other mail is read without its attachments. An `:images`
-  # function that fails is no reason to leave a file out.
+  # function that fails and the end of the budget are no reason to leave a file out.
   defp convert_entry(name, read, opts) do
     binary = read.()
     opts = Keyword.put(opts, :inside?, true)
@@ -275,16 +279,22 @@ defmodule Undoc do
       "## File: #{name}\n\n#{markdown}"
     else
       {:error, %{reason: {:images, _}} = error} -> throw(error)
+      {:error, %{reason: :too_large} = error} -> throw(error)
       _ -> ""
     end
   rescue
-    Undoc.Error -> ""
+    error in Undoc.Error ->
+      if error.reason == :too_large, do: reraise(error, __STACKTRACE__), else: ""
+
+    # A damaged one must not take the rest with it.
+    _ ->
+      ""
   end
 
   defp detect("%PDF-" <> _, _name, _opts), do: :pdf
 
-  defp detect("PK" <> _ = binary, _name, opts) do
-    names = binary |> Zip.open(opts[:max_size]) |> Zip.names()
+  defp detect(<<"PK", c, _::binary>> = binary, _name, opts) when c < 9 do
+    names = binary |> Zip.open(opts[:budget]) |> Zip.names()
 
     cond do
       "word/document.xml" in names -> :docx
@@ -309,6 +319,11 @@ defmodule Undoc do
   end
 
   defp detect(binary, name, opts) do
+    # Some servers put an empty line before a PDF.
+    if binary =~ ~r/\A\s+%PDF-/, do: :pdf, else: detect_text(binary, name, opts)
+  end
+
+  defp detect_text(binary, name, opts) do
     case name |> Path.extname() |> String.downcase() do
       ext when ext in ~w(.html .htm .xhtml) -> :html
       ext when ext in ~w(.csv .tsv) -> :csv
@@ -319,7 +334,7 @@ defmodule Undoc do
   end
 
   defp open_document(binary, opts) do
-    case binary |> Zip.open(opts[:max_size]) |> Zip.read("mimetype") do
+    case binary |> Zip.open(opts[:budget]) |> Zip.read("mimetype") do
       "application/vnd.oasis.opendocument.text" <> _ -> :odt
       "application/vnd.oasis.opendocument.spreadsheet" <> _ -> :ods
       "application/vnd.oasis.opendocument.presentation" <> _ -> :odp
@@ -328,11 +343,13 @@ defmodule Undoc do
   end
 
   defp sniff(text) do
-    start = text |> String.slice(0, 1000) |> String.trim_leading()
+    # An XML declaration and comments can come first.
+    start =
+      text |> String.slice(0, 1000) |> String.replace(~r/\A(?>\s+|<\?xml.*?\?>|<!--.*?-->)+/s, "")
 
     cond do
       start =~ ~r/\A<(!doctype html|html)\b/i -> :html
-      start =~ ~r/\A(<\?xml.*?\?>)?\s*(<!--.*?-->\s*)*<(rss|feed)\b/s -> :feed
+      start =~ ~r/\A<(rss|feed)\b/ -> :feed
       start =~ ~r/\A{.*"(cells|nbformat)"\s*:/s -> :ipynb
       text |> binary_part(0, min(byte_size(text), 65_536)) |> Eml.message?() -> :eml
       true -> :text

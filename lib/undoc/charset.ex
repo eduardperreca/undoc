@@ -77,6 +77,9 @@ defmodule Undoc.Charset do
     65_001 => "utf8"
   }
 
+  # "cp437" is not a "windows437".
+  @dos for {number, name} <- @codepages, number < 1000, into: %{}, do: {"windows#{number}", name}
+
   @other ~w(utf8 utf16 utf16le utf16be eucjp iso2022jp)
 
   # The name used here for a charset, or nil for one that isn't known.
@@ -92,10 +95,7 @@ defmodule Undoc.Charset do
 
   def name(nil), do: nil
 
-  defp dos("windows" <> number) when byte_size(number) == 3 and number != "874",
-    do: @codepages[String.to_integer(number)]
-
-  defp dos(_name), do: nil
+  defp dos(name), do: @dos[name]
 
   # `name` is one that name/1 gave. Codes that aren't used become U+FFFD.
   def decode(bytes, "utf8"), do: String.replace_invalid(bytes)
@@ -138,20 +138,20 @@ defmodule Undoc.Charset do
     end
   end
 
-  # One character of a double-byte charset, for the CMaps of PDFs too.
-  def pair(name, lead, trail) when lead in 0x81..0xFE and trail in 0x40..0xFE,
+  # One character of a double-byte charset.
+  defp pair(name, lead, trail) when lead in 0x81..0xFE and trail in 0x40..0xFE,
     do: name |> table() |> char(((lead - 0x81) * 191 + trail - 0x40) * 2)
 
-  def pair(_name, _lead, _trail), do: "\uFFFD"
+  defp pair(_name, _lead, _trail), do: "\uFFFD"
 
   # Half-width katakana take one byte in Shift JIS.
   def lead?("shiftjis", byte), do: byte in 0x81..0x9F or byte in 0xE0..0xFC
   def lead?(_name, byte), do: byte in 0x81..0xFE
 
-  def one("shiftjis", byte) when byte in 0xA1..0xDF, do: <<byte - 0xA1 + 0xFF61::utf8>>
-  def one("gbk", 0x80), do: "€"
-  def one(_name, byte) when byte < 128, do: <<byte>>
-  def one(_name, _byte), do: "\uFFFD"
+  defp one("shiftjis", byte) when byte in 0xA1..0xDF, do: <<byte - 0xA1 + 0xFF61::utf8>>
+  defp one("gbk", 0x80), do: "€"
+  defp one(_name, byte) when byte < 128, do: <<byte>>
+  defp one(_name, _byte), do: "\uFFFD"
 
   defp double(<<byte, rest::binary>>, name, acc) when byte < 128,
     do: double(rest, name, <<acc::binary, byte>>)

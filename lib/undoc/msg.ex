@@ -2,7 +2,7 @@ defmodule Undoc.Msg do
   @moduledoc false
   # Outlook messages. Each property is a stream named after its number and type.
 
-  alias Undoc.{Charset, Eml, Html, Ole, Text}
+  alias Undoc.{Budget, Charset, Eml, Html, Ole, Text}
 
   @properties "__properties_version1.0"
 
@@ -38,7 +38,7 @@ defmodule Undoc.Msg do
 
     plain = string.("1000")
     body = if String.trim(plain) == "", do: html(ole, codepage.(0x3FDE) || charset), else: plain
-    files = attachments(ole, charset)
+    files = attachments(ole, charset, opts[:budget])
     {Eml.render(string.("0037"), fields, String.replace(body, "\r\n", "\n"), files), files}
   end
 
@@ -65,12 +65,15 @@ defmodule Undoc.Msg do
   end
 
   # Attached messages are storages and not files, so they are only named.
-  defp attachments(ole, charset) do
+  defp attachments(ole, charset, budget) do
     for name <- Enum.sort(Ole.names(ole)),
         [_, prefix] <- [Regex.run(~r/\A(__attach_version1\.0_#[0-9A-F]+\/)__properties/i, name)] do
       names = for id <- ["3707", "3704", "3001"], do: string(ole, prefix, id, charset)
       file = Enum.find(names, "attachment", &(&1 != ""))
-      {file, Ole.read(ole, prefix <> "__substg1.0_37010102") || ""}
+      data = Ole.read(ole, prefix <> "__substg1.0_37010102") || ""
+      # Many can name the same sectors of the file.
+      Budget.spend(budget, :read, byte_size(data))
+      {file, data}
     end
   end
 

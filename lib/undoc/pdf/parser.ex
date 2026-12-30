@@ -4,8 +4,8 @@ defmodule Undoc.Pdf.Parser do
   # keys, `{:name, "X"}`, `{:string, bytes}`, `{:ref, number}`, `{:op, "Tj"}`,
   # and `{:stream, dict, bytes}` for objects that carry a stream.
 
-  alias Undoc.Pdf.Crypt
-  alias Undoc.Zip
+  alias Undoc.{Budget, Zip}
+  alias Undoc.Pdf.{Crypt, Lzw}
 
   @space [0, 9, 10, 12, 13, 32]
   @delimiters ~c"()<>[]{}/%"
@@ -63,16 +63,27 @@ defmodule Undoc.Pdf.Parser do
   def resolve(value, _objects, _depth), do: value
 
   defp trailers(binary) do
-    for {at, length} <- :binary.matches(binary, "trailer"),
-        {%{} = dict, _} <- [value(from(binary, at + length))],
-        do: dict
+    {found, _end} =
+      binary
+      |> :binary.matches("trailer")
+      |> Enum.reduce({[], 0}, fn {at, length}, {found, skip_to} ->
+        # Not those inside of another, which would each be read to its end.
+        if at < skip_to do
+          {found, skip_to}
+        else
+          {value, rest} = value(from(binary, at + length))
+          {[value | found], byte_size(binary) - byte_size(rest)}
+        end
+      end)
+
+    found |> Enum.reverse() |> Enum.filter(&is_map/1)
   end
 
   defp object(binary, at) do
     {value, rest} = value(from(binary, at))
-    stop = byte_size(binary) - byte_size(rest)
+    rest = skip(rest)
 
-    case {value, skip(rest)} do
+    case {value, rest} do
       {%{} = dict, "stream" <> rest} ->
         data = after_eol(rest)
         start = byte_size(binary) - byte_size(data)
@@ -80,7 +91,7 @@ defmodule Undoc.Pdf.Parser do
         {{:stream, dict, binary_part(binary, start, size)}, start + size}
 
       _ ->
-        {value, stop}
+        {value, byte_size(binary) - byte_size(rest)}
     end
   end
 
@@ -106,17 +117,19 @@ defmodule Undoc.Pdf.Parser do
   defp unpack(objects, {:stream, %{"Type" => {:name, "ObjStm"}} = dict, _} = stream, budget) do
     with %{"N" => count, "First" => first} when is_integer(count) and is_integer(first) <- dict,
          data when byte_size(data) >= first <- decode(stream, budget) do
-      data
-      |> binary_part(0, first)
-      |> tokens()
-      |> Enum.chunk_every(2, 2, :discard)
-      |> Enum.reduce(objects, fn
-        [number, offset], objects when is_integer(offset) and first + offset <= byte_size(data) ->
-          Map.put(objects, number, data |> from(first + offset) |> value() |> elem(0))
+      size = byte_size(data) - first
+      numbers = data |> binary_part(0, first) |> tokens() |> Enum.chunk_every(2, 2, :discard)
+      places = for [number, at] <- numbers, is_integer(at) and at in 0..size, do: {number, at}
+      starts = places |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()
 
-        _, objects ->
-          objects
-      end)
+      # An object ends where the next one starts, so that no part is read twice.
+      values =
+        for {at, stop} <- Enum.zip(starts, Enum.drop(starts, 1) ++ [size]), into: %{} do
+          {value, _} = data |> binary_part(first + at, stop - at) |> value()
+          {at, value}
+        end
+
+      for {number, at} <- places, into: objects, do: {number, values[at]}
     else
       _ -> objects
     end
@@ -124,23 +137,23 @@ defmodule Undoc.Pdf.Parser do
 
   defp unpack(objects, _object, _budget), do: objects
 
-  # The bytes that all the streams of a document may still expand to. A stream
-  # counts each time it is read: forms that draw each other can repeat it
-  # millions of times.
-  def budget(max_size) do
-    budget = :counters.new(1, [])
-    :counters.put(budget, 1, max_size)
-    budget
-  end
-
   # The bytes of a stream after its filters, or "" for filters that hold images.
   def decode({:stream, dict, data}, budget) do
     data = if is_function(data), do: data.(), else: data
-    left = :counters.get(budget, 1)
-    data = dict["Filter"] |> List.wrap() |> Enum.reduce(data, &filter(&1, &2, left))
-    if byte_size(data) > left, do: raise(Undoc.Error, reason: :too_large)
-    :counters.sub(budget, 1, byte_size(data))
-    data
+
+    case List.wrap(dict["Filter"]) do
+      [] ->
+        Budget.spend(budget, :read, byte_size(data))
+        data
+
+      filters ->
+        # What goes in counts if it is more: a filter can give nothing in the end.
+        Enum.reduce(filters, data, fn filter, data ->
+          out = filter(filter, data, Budget.left(budget))
+          Budget.spend(budget, :read, max(byte_size(data), byte_size(out)))
+          out
+        end)
+    end
   end
 
   defp filter({:name, name}, data, left) when name in ["FlateDecode", "Fl"],
@@ -151,7 +164,19 @@ defmodule Undoc.Pdf.Parser do
   defp filter({:name, name}, data, _) when name in ["ASCIIHexDecode", "AHx"],
     do: data |> hex([]) |> elem(0)
 
+  defp filter({:name, name}, data, left) when name in ["LZWDecode", "LZW"],
+    do: Lzw.decode(data, left)
+
+  defp filter({:name, name}, data, _) when name in ["RunLengthDecode", "RL"], do: runs(data, [])
   defp filter(_, _, _), do: ""
+
+  defp runs(<<n, bytes::binary-size(n + 1), rest::binary>>, acc) when n < 128,
+    do: runs(rest, [acc, bytes])
+
+  defp runs(<<n, byte, rest::binary>>, acc) when n > 128,
+    do: runs(rest, [acc, :binary.copy(<<byte>>, 257 - n)])
+
+  defp runs(_end, acc), do: IO.iodata_to_binary(acc)
 
   defp ascii85(data), do: ascii85(data, [], [])
 
@@ -236,8 +261,9 @@ defmodule Undoc.Pdf.Parser do
 
   # Most of a page is numbers, so the usual ones have a short way. `whole` is
   # where the number began, to start over the long way.
-  defp integer(<<c, rest::binary>>, n, sign, whole) when c in ?0..?9,
-    do: integer(rest, n * 10 + c - ?0, sign, whole)
+  defp integer(<<c, rest::binary>>, n, sign, whole)
+       when c in ?0..?9 and n < 1_000_000_000_000_000,
+       do: integer(rest, n * 10 + c - ?0, sign, whole)
 
   defp integer("." <> rest, n, sign, whole), do: fraction(rest, n, 1, sign, whole)
 
@@ -288,7 +314,12 @@ defmodule Undoc.Pdf.Parser do
   defp ended?(<<c, _::binary>>), do: c in @space or c in @delimiters
   defp ended?(""), do: true
 
+  # Reading a number takes the square of its length.
+  @max_number 100
+
   # PDF allows "5.", ".5" and "+5", which Elixir's parsers don't.
+  defp number(word) when byte_size(word) > @max_number, do: nil
+
   defp number(word) do
     {sign, digits} =
       case word do
