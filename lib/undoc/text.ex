@@ -19,7 +19,7 @@ defmodule Undoc.Text do
     cond do
       size > 0 and encoding != :utf8 -> to_utf8(body, encoding)
       japanese?(body) -> Charset.decode(body, "iso2022jp")
-      String.valid?(body) -> body
+      String.valid?(body, :fast_ascii) -> body
       true -> Charset.decode(body, declared(body) || opts[:charset] || "windows1252")
     end
   end

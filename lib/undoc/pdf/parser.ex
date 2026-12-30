@@ -201,14 +201,15 @@ defmodule Undoc.Pdf.Parser do
   defp base85(reversed), do: List.foldr(reversed, 0, &(&2 * 85 + &1))
 
   # Every value in a content stream, CMap or object stream header.
-  def tokens(binary), do: tokens(binary, [])
+  def tokens(binary), do: binary |> reduce([], &[&1 | &2]) |> Enum.reverse()
 
-  defp tokens(binary, acc) do
+  # Without a list of them all: a drawing has hundreds of thousands.
+  def reduce(binary, acc, fun) do
     case value(binary) do
-      {:eof, _} -> Enum.reverse(acc)
+      {:eof, _} -> acc
       # The bytes of an inline image are not tokens.
-      {{:op, "ID"}, rest} -> tokens(after_image(rest), acc)
-      {value, rest} -> tokens(rest, [value | acc])
+      {{:op, "ID"}, rest} -> rest |> after_image() |> reduce(acc, fun)
+      {value, rest} -> reduce(rest, fun.(value, acc), fun)
     end
   end
 

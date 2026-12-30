@@ -27,6 +27,9 @@
 - These files no longer fail as a whole: `.xlsx` with an empty shared string, pages in
   an unknown charset, text that starts with "PK", PDFs after an empty line, and
   archives with a damaged file in them.
+- Large spreadsheets convert about three times faster, and PDFs 10 to 30% faster. Files
+  with many drawings also take much less memory.
+- A word in a PDF table that goes over the line between two cells is no longer cut.
 - Durations in spreadsheets (`36:00:00`), CSV with the line ends of old Macs, captions
   of HTML tables, and XHTML without a file name come out right. Pictures in a Word text
   box come out once.

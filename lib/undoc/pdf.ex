@@ -16,23 +16,7 @@ defmodule Undoc.Pdf do
   end
 
   # One text per page. Blank pages stay, so that the numbers are right.
-  #
-  # Garbage collection takes two thirds of the time on long files, because the
-  # heap is full of objects that stay. Starting from a larger heap (8 MB) avoids
-  # most of it. The settings of the caller's process are put back at the end.
   def pages(binary, opts) do
-    heap = Process.flag(:min_heap_size, 1_000_000)
-    binaries = Process.flag(:min_bin_vheap_size, 20_000_000)
-
-    try do
-      read_pages(binary, opts)
-    after
-      Process.flag(:min_heap_size, heap)
-      Process.flag(:min_bin_vheap_size, binaries)
-    end
-  end
-
-  defp read_pages(binary, opts) do
     budget = opts[:budget]
     {objects, trailers} = Parser.objects(binary, budget, opts[:password])
     get = &Parser.resolve(&1, objects)
@@ -132,9 +116,7 @@ defmodule Undoc.Pdf do
 
   defp run(content, state, context) do
     {state, _args} =
-      content
-      |> Parser.tokens()
-      |> Enum.reduce({state, []}, fn
+      Parser.reduce(content, {state, []}, fn
         {:op, op}, {state, args} -> {op(op, Enum.reverse(args), state, context), []}
         value, {state, args} -> {state, [value | args]}
       end)
@@ -213,7 +195,7 @@ defmodule Undoc.Pdf do
   defp op("m", [x, y], s, _), do: %{s | point: {x, y}}
 
   defp op("l", [x, y], %{point: {_, _} = from} = s, _),
-    do: %{s | point: {x, y}, path: [{:line, edge(from, {x, y}, s.ctm)} | s.path]}
+    do: %{s | point: {x, y}, path: [{:line, from, {x, y}, s.ctm} | s.path]}
 
   defp op("re", [x, y, w, h], s, _) do
     corners = [{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}, {x, y}]
@@ -222,7 +204,12 @@ defmodule Undoc.Pdf do
   end
 
   defp op(op, _, s, _) when op in ~w(S s B B* b b*) do
-    edges = Enum.flat_map(s.path, fn {_, edges} -> List.wrap(edges) end)
+    edges =
+      Enum.flat_map(s.path, fn
+        {:line, from, to, ctm} -> [edge(from, to, ctm)]
+        {:box, sides} -> sides
+      end)
+
     %{s | edges: Enum.reject(edges, &is_nil/1) ++ s.edges, path: []}
   end
 
@@ -349,9 +336,11 @@ defmodule Undoc.Pdf do
     {column, row} = {round(pen.x), round(pen.y)}
     near = min(pen.size * 0.1, 1)
 
+    places = Map.get(state.shown, parts, %{})
+
     twice? =
-      Enum.any?(for(i <- -1..1, j <- -1..1, do: {parts, column + i, row + j}), fn key ->
-        case state.shown do
+      Enum.any?(for(i <- -1..1, j <- -1..1, do: {column + i, row + j}), fn key ->
+        case places do
           %{^key => {x, y, angle, font}} ->
             angle == pen.angle and font == state.font and abs(x - pen.x) <= near and
               abs(y - pen.y) <= near
@@ -361,8 +350,8 @@ defmodule Undoc.Pdf do
         end
       end)
 
-    place = {pen.x, pen.y, pen.angle, state.font}
-    {twice?, %{state | shown: Map.put(state.shown, {parts, column, row}, place)}}
+    places = Map.put(places, {column, row}, {pen.x, pen.y, pen.angle, state.font})
+    {twice?, %{state | shown: Map.put(state.shown, parts, places)}}
   end
 
   defp glyph({text, width, space?}, {offset, runs}, state, pen) do
@@ -380,14 +369,39 @@ defmodule Undoc.Pdf do
           width: ink * pen.unit,
           size: pen.size,
           bold?: state.font.bold?,
-          angle: pen.angle
+          angle: pen.angle,
+          glyphs: 1,
+          letters?: letters?(text)
         }
 
-        [run | runs]
+        add_run(run, runs)
       end
 
     {offset + ink + (state.char_space + word_space) * state.scale, runs}
   end
+
+  # The letters of a word are one run, so that the layout has less to do and the
+  # line of a table can't cut the word. Figures, signs and other scripts are looked
+  # at one by one.
+  defp add_run(%{letters?: true} = run, [%{letters?: true} = last | runs])
+       when run.y == last.y and run.size == last.size and run.angle == last.angle and
+              run.bold? == last.bold? and abs(run.x - last.x - last.width) < run.size * 0.1 do
+    word = %{
+      last
+      | text: last.text <> run.text,
+        width: run.x + run.width - last.x,
+        glyphs: last.glyphs + 1
+    }
+
+    [word | runs]
+  end
+
+  defp add_run(run, runs), do: [run | runs]
+
+  defp letters?(<<c, rest::binary>>) when c in ?a..?z or c in ?A..?Z,
+    do: rest == "" or letters?(rest)
+
+  defp letters?(_), do: false
 
   # Printers leave notes outside the area of the page that is shown.
   defp visible?(%{box: nil}, _offset), do: true
@@ -705,7 +719,8 @@ defmodule Undoc.Pdf do
       | text: Bidi.text(line),
         x: left,
         width: right - left,
-        size: line |> Enum.frequencies_by(& &1.size) |> most_common(),
+        size: line |> Enum.reduce(%{}, &count_size(&2, &1.size, &1.glyphs)) |> most_common(),
+        glyphs: 1,
         bold?: Enum.all?(line, & &1.bold?)
     }
   end
@@ -758,7 +773,7 @@ defmodule Undoc.Pdf do
     %{
       text: run.text,
       at: run.at,
-      sizes: %{rounded(run.size) => 1},
+      sizes: %{rounded(run.size) => run.glyphs},
       bold?: run.bold?,
       angle: run.angle,
       left: run.x,
@@ -773,13 +788,15 @@ defmodule Undoc.Pdf do
       block
       | text: [block.text, gap, run.text],
         bold?: block.bold? and (run.bold? or String.trim(run.text) == ""),
-        sizes: Map.update(block.sizes, rounded(run.size), 1, &(&1 + 1)),
+        sizes: count_size(block.sizes, rounded(run.size), run.glyphs),
         left: min(block.left, run.x),
         right: max(block.right, run.x + run.width),
         bottom: min(block.bottom, run.y),
         top: max(block.top, run.y + run.size)
     }
   end
+
+  defp count_size(sizes, size, glyphs), do: Map.update(sizes, size, glyphs, &(&1 + glyphs))
 
   # To half a point: the same font may come out at 11.96 and 11.95.
   defp rounded(size), do: round(size * 2) / 2
