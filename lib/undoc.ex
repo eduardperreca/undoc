@@ -230,14 +230,29 @@ defmodule Undoc do
 
     # Each file in an archive has images of its own.
     if format in @containers,
-      do: {:ok, convert.(format, opts)},
-      else: {:ok, Images.remember(opts, &convert.(format, &1))}
+      do: {:ok, large_heap(fn -> convert.(format, opts) end)},
+      else: {:ok, large_heap(fn -> Images.remember(opts, &convert.(format, &1)) end)}
   rescue
     error in Undoc.Error -> {:error, error}
     error -> {:error, %Undoc.Error{reason: {:malformed, error}}}
   catch
     :throw, %Undoc.Error{} = error -> {:error, error}
     _kind, reason -> {:error, %Undoc.Error{reason: {:malformed, reason}}}
+  end
+
+  # Garbage collection takes two thirds of the time on large files, because the heap
+  # is full of what was read, which stays. Starting from a larger heap (8 MB) avoids
+  # most of it. The settings of the caller's process are put back at the end.
+  defp large_heap(fun) do
+    heap = Process.flag(:min_heap_size, 1_000_000)
+    binaries = Process.flag(:min_bin_vheap_size, 20_000_000)
+
+    try do
+      fun.()
+    after
+      Process.flag(:min_heap_size, heap)
+      Process.flag(:min_bin_vheap_size, binaries)
+    end
   end
 
   defp run(binary, :zip, opts) do

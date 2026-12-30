@@ -336,6 +336,17 @@ defmodule UndocTest do
                "| Merged header | |\n| --- | --- |\n| wrapped text | b |\n| c | d |\n\nAfter"
     end
 
+    test "a word over the line between two cells stays whole" do
+      lines = "50 700 300 40 re S 50 720 m 350 720 l S 200 700 m 200 740 l S\n"
+
+      content =
+        lines <>
+          text(60, 725, "Name") <>
+          text(210, 725, "Size") <> text(180, 705, "Masked") <> text(300, 705, "b")
+
+      refute Undoc.convert!(pdf_page(content)) =~ ~r/M\w* \|.*d/
+    end
+
     test "tables with lines can hold only marks" do
       lines =
         "50 700 300 60 re S 50 740 m 350 740 l S 50 720 m 350 720 l S 150 700 m 150 760 l S 250 700 m 250 760 l S\n"
