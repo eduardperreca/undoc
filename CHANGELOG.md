@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.0
+
+PDF tables, from what the [comparison](https://github.com/eduardperreca/undoc/tree/main/bench)
+with other converters found:
+
+- Columns of figures with no line between them ("MIN", "MAX") are columns. They used
+  to share a cell: `-65 150`.
+- Tables on their side are found. They used to come out as text.
+- The last rows of a table without lines stay in it when a figure is under two columns.
+- `$`, `€` and `£` are in the cell of the figure they belong to, not of the one before.
+- Drawings that repeat the same labels are no longer tables.
+- The text between two tables no longer moves above the first one.
+
 ## 0.11.0
 
 - `Undoc.Jido` is an action for Jido 2: an agent reads documents part by part, only in

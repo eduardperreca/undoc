@@ -35,7 +35,7 @@ iex> IO.puts(markdown)
 
 ```elixir
 # mix.exs
-{:undoc, "~> 0.11"}
+{:undoc, "~> 0.12"}
 ```
 
 It needs Elixir 1.18 or later. [Floki](https://hex.pm/packages/floki) is the
@@ -153,7 +153,7 @@ run conversions in a `Task` with [a timeout and a heap limit](guides/phoenix_upl
 ## Compared with MarkItDown
 
 [`bench`](https://github.com/eduardperreca/undoc/tree/main/bench) has a comparison
-with MarkItDown, xberg and pymupdf4llm that you can run, with what undoc gets wrong.
+with MarkItDown, xberg and pymupdf4llm that you can run, with what undoc got wrong.
 
 The tests use MarkItDown's own fixtures and check for the same content. These
 differences are on purpose:
