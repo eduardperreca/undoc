@@ -35,7 +35,7 @@ iex> IO.puts(markdown)
 
 ```elixir
 # mix.exs
-{:undoc, "~> 0.9"}
+{:undoc, "~> 0.10"}
 ```
 
 It needs Elixir 1.18 or later. [Floki](https://hex.pm/packages/floki) is the
@@ -57,6 +57,16 @@ headings and the pages it comes from:
 ```elixir
 Undoc.chunks(pages)
 # [%{text: "## 3.1 Results\n\n...", headings: ["Annual report", "3.1 Results"], pages: 4..5}, ...]
+```
+
+The tables as rows of cells, and what the file says of itself:
+
+```elixir
+Undoc.tables(pages)
+# [%{rows: [["Item", "Price"], ["Tea", "2.50"]], headings: ["Invoice"], page: 1}, ...]
+
+Undoc.metadata(binary)
+# {:ok, %{title: "Report", author: "Ada", created_at: ~U[2024-01-31 09:30:00Z], modified_at: nil}}
 ```
 
 With a function that reads pictures, from OCR or a model, images get a text and

@@ -286,13 +286,13 @@ defmodule Undoc.Pdf.Table do
 
   defp aligned(runs) do
     {upright, others} = Enum.split_with(runs, &(&1.angle == @upright))
-    lines = upright |> lines() |> Enum.map(&cells/1)
+    lines = upright |> lines() |> raised([]) |> Enum.map(&cells/1)
 
     tables =
       lines
       |> page_columns()
-      |> Enum.flat_map(&candidates/1)
-      |> Enum.flat_map(&trimmed_table/1)
+      |> Enum.flat_map(&stretches/1)
+      |> Enum.flat_map(&tables/1)
 
     used = for {_, cells} <- tables, cell <- cells, run <- cell.runs, into: MapSet.new(), do: run
 
@@ -329,7 +329,7 @@ defmodule Undoc.Pdf.Table do
       {left, right} = Enum.split_with(cells, &(&1.left < (from + to) / 2))
       # Lines of the two columns that are a little apart were one line until now.
       for side <- [left, right], side != [] do
-        side |> Enum.flat_map(& &1.runs) |> lines() |> Enum.map(&cells/1)
+        side |> Enum.flat_map(& &1.runs) |> lines() |> raised([]) |> Enum.map(&cells/1)
       end
     end
   end
@@ -429,7 +429,8 @@ defmodule Undoc.Pdf.Table do
     space = run.x - (last.x + last.width)
 
     space > last.size * gap or
-      (space > last.size * 0.6 and last.text =~ ~r/[\d%]\z/ and run.text =~ ~r/\A[-−]?\d/u)
+      (space > last.size * 0.6 and last.text =~ ~r/[\d%]\z|\d[KMB]\z/ and
+         run.text =~ ~r/\A[-−]?\d/u)
   end
 
   defp cell([last | _] = reversed) do
@@ -444,6 +445,80 @@ defmodule Undoc.Pdf.Table do
       size: first.size
     }
   end
+
+  # Small letters above or below a line, such as the mark of a note, are part of it.
+  defp raised([a, b | rest], done) do
+    cond do
+      mark?(a, b) -> raised([Enum.sort_by(a ++ b, & &1.x) | rest], done)
+      mark?(b, a) -> raised([Enum.sort_by(a ++ b, & &1.x) | rest], done)
+      true -> raised([b | rest], [a | done])
+    end
+  end
+
+  defp raised(rest, done), do: Enum.reverse(done, rest)
+
+  defp mark?(marks, [run | _] = line) do
+    size = line |> Enum.map(& &1.size) |> Enum.max()
+
+    Enum.all?(marks, &(&1.size < size * 0.85)) and abs(hd(marks).y - run.y) < size * 0.7 and
+      Enum.all?(marks, fn mark ->
+        Enum.any?(line, &(abs(mark.x - &1.x - &1.width) < size * 0.3))
+      end)
+  end
+
+  # Lines that follow each other closely, with two cells or more, or with a short one
+  # between others: the name of a group of rows.
+  defp stretches(lines) do
+    lines
+    |> Enum.chunk_while(
+      [],
+      fn line, acc ->
+        cond do
+          not (match?([_, _ | _], line) or label?(line)) ->
+            {:cont, acc, []}
+
+          acc == [] or (near?(hd(acc), line) and not title?(line, hd(acc))) ->
+            {:cont, [line | acc]}
+
+          true ->
+            {:cont, acc, [line]}
+        end
+      end,
+      fn acc -> {:cont, acc, []} end
+    )
+    |> Enum.map(fn lines ->
+      lines
+      |> Enum.drop_while(&match?([_], &1))
+      |> Enum.reverse()
+      |> Enum.drop_while(&match?([_], &1))
+    end)
+    |> Enum.reject(&(&1 == []))
+  end
+
+  defp label?([cell]), do: String.length(cell.text) <= @max_typical_cell
+  defp label?(_line), do: false
+
+  # The title of the next table is larger than the rows above it.
+  defp title?([cell], [above | _]), do: cell.size > above.size * 1.1
+  defp title?(_line, _above), do: false
+
+  # Lines with one cell split a table in pieces. Where some of them are tables, all of
+  # the lines may be one, which is better if it holds more of the text.
+  defp tables(lines) do
+    pieces = lines |> candidates() |> Enum.flat_map(&trimmed_table(&1, false))
+
+    labels = Enum.count(lines, &match?([_], &1))
+
+    # The labels of a chart are mostly alone on their line.
+    if pieces != [] and labels > 0 and labels * 2 < length(lines) do
+      whole = trimmed_table(lines, true)
+      if held(whole) > held(pieces), do: whole, else: pieces
+    else
+      pieces
+    end
+  end
+
+  defp held(tables), do: tables |> Enum.map(fn {_, cells} -> length(cells) end) |> Enum.sum()
 
   # Consecutive lines with two cells or more, close enough to be one table.
   defp candidates(lines) do
@@ -472,7 +547,7 @@ defmodule Undoc.Pdf.Table do
   # keeps apart. Those lines are left out as text, as few as possible.
   @trims for(top <- 0..6, bottom <- 0..2, do: {top, bottom}) |> Enum.sort_by(&Tuple.sum/1)
 
-  defp trimmed_table(lines) do
+  defp trimmed_table(lines, whole?) do
     count = length(lines)
 
     Enum.find_value(@trims, [], fn {top, bottom} = trim ->
@@ -483,7 +558,7 @@ defmodule Undoc.Pdf.Table do
       with true <- kept >= least,
            {above, rest} = Enum.split(lines, top),
            lines = Enum.take(rest, kept),
-           {columns, rows} <- aligned_table(lines) do
+           {columns, rows} <- aligned_table(lines, whole?) do
         {rows, above} = add_header(rows, above, columns)
         cells = List.flatten([above | lines])
         [{aligned_block(rows, cells), cells}]
@@ -502,12 +577,26 @@ defmodule Undoc.Pdf.Table do
   defp add_header(rows, above, columns) do
     above
     |> Enum.reverse()
-    |> Enum.take_while(fn line -> not Enum.any?(line, &(&1.text =~ ~r/[\d@]|\A[-–—]\z/u)) end)
+    |> Enum.take_while(fn line ->
+      not Enum.any?(line, &(&1.text =~ ~r/(?<![\p{L}\d]|\p{L}-)\d|@|\A[-–—]\z/u))
+    end)
     |> Enum.take(@max_header)
     |> Enum.reverse()
     |> case do
       [] -> {with_header(rows), []}
-      titles -> {titled(rows, titles, columns), titles}
+      titles -> {grouped(rows, titles, columns), titles}
+    end
+  end
+
+  # A lone text below the names of the columns names the first group of rows.
+  defp grouped(rows, titles, columns) do
+    case Enum.split(titles, -1) do
+      {[_ | _] = titles, [[_] = group]} ->
+        [names | rows] = titled(rows, titles, columns)
+        [names | aligned_rows([group], columns) ++ rows]
+
+      _ ->
+        titled(rows, titles, columns)
     end
   end
 
@@ -521,7 +610,7 @@ defmodule Undoc.Pdf.Table do
           do: {column, cell.text}
 
     texts = Enum.group_by(pairs, &elem(&1, 0), &elem(&1, 1))
-    {names, rows} = if figures?(hd(rows)), do: {nil, rows}, else: {hd(rows), tl(rows)}
+    {names, rows} = if data?(hd(rows)), do: {nil, rows}, else: {hd(rows), tl(rows)}
     names = names || List.duplicate("", length(columns))
 
     header =
@@ -529,6 +618,12 @@ defmodule Undoc.Pdf.Table do
           do: (Map.get(texts, i, []) ++ [name]) |> Enum.join(" ") |> String.trim()
 
     [header | rows]
+  end
+
+  # Under a line of titles, the same text or a dash in each column is no name.
+  defp data?([_ | cells] = row) do
+    figures?(row) or Enum.any?(row, &(&1 =~ ~r/\A[-–—]\z/u)) or
+      match?([_], cells |> Enum.reject(&(&1 == "")) |> Enum.uniq())
   end
 
   # The columns a title belongs to: the one it is over, or, when it is over more
@@ -542,7 +637,8 @@ defmodule Undoc.Pdf.Table do
 
       touched ->
         taken = Enum.flat_map(others, &touched(&1, indexed))
-        centred(title, touched, taken, indexed) || touched
+        free = if touched -- taken == [], do: touched, else: touched -- taken
+        centred(title, touched, taken, indexed) || free
     end
   end
 
@@ -575,21 +671,20 @@ defmodule Undoc.Pdf.Table do
     Enum.max_by(groups, &length/1, fn -> nil end)
   end
 
-  defp aligned_table(lines) do
+  # `whole?` is for lines that hold a table for sure. Its groups can leave more of the
+  # grid empty, and one line can have a text over several columns.
+  defp aligned_table(lines, whole?) do
     cells = List.flatten(lines)
-    columns = columns(cells)
-    lengths = cells |> Enum.map(&String.length(&1.text)) |> Enum.sort()
+    columns = table_columns(lines, whole?)
+    share = if whole?, do: 3, else: 2
 
-    # Two texts of a line in one column mean that the columns aren't real, long
-    # texts mean prose set in columns, and labels of a diagram leave most of the
-    # grid empty.
+    # Two texts of a line in one column mean that the columns aren't real, and labels
+    # of a diagram leave most of the grid empty.
     table? =
       length(columns) >= @min_columns and length(lines) + length(columns) >= 6 and
-        List.last(lengths) <= @max_cell and
-        Enum.at(lengths, div(length(lengths), 2)) <= @max_typical_cell and
-        Enum.count(lines, &(length(&1) >= @min_columns)) >= 2 and
-        length(cells) * 2 > length(lines) * length(columns) and
-        Enum.all?(lines, fn line -> line |> Enum.map(&column(&1, columns)) |> unique?() end)
+        short?(cells) and Enum.count(lines, &(length(&1) >= @min_columns)) >= 2 and
+        length(cells) * share > length(lines) * length(columns) and
+        apart?(lines, columns)
 
     with true <- table?,
          rows = aligned_rows(lines, columns),
@@ -600,7 +695,31 @@ defmodule Undoc.Pdf.Table do
     end
   end
 
+  defp table_columns(lines, whole?) do
+    columns = lines |> List.flatten() |> columns()
+    if whole? and not apart?(lines, columns), do: columns(narrow(lines)), else: columns
+  end
+
+  # Long texts mean prose set in columns.
+  defp short?(cells) do
+    lengths = cells |> Enum.map(&String.length(&1.text)) |> Enum.sort()
+
+    List.last(lengths) <= @max_cell and
+      Enum.at(lengths, div(length(lengths), 2)) <= @max_typical_cell
+  end
+
+  defp apart?(lines, columns),
+    do: Enum.all?(lines, fn line -> line |> Enum.map(&column(&1, columns)) |> unique?() end)
+
   defp unique?(list), do: Enum.uniq(list) == list
+
+  # The cells of all lines but the one with the widest.
+  defp narrow(lines) do
+    widest =
+      Enum.max_by(lines, fn line -> line |> Enum.map(&(&1.right - &1.left)) |> Enum.max() end)
+
+    List.flatten(lines -- [widest])
+  end
 
   # The horizontal ranges that cells cover, overlapping ones joined.
   defp columns(cells) do
@@ -614,7 +733,9 @@ defmodule Undoc.Pdf.Table do
     |> Enum.reverse()
   end
 
-  defp column(cell, columns), do: Enum.find_index(columns, fn {_, to} -> cell.left <= to end)
+  # Past the last one only a cell that `narrow/1` left out can be.
+  defp column(cell, columns),
+    do: Enum.find_index(columns, fn {_, to} -> cell.left <= to end) || length(columns) - 1
 
   defp aligned_rows(lines, columns) do
     for line <- lines do

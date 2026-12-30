@@ -362,6 +362,54 @@ defmodule UndocTest do
                "| Tag | A | B |\n| --- | --- | --- |\n| alter | X | - |\n| go | - | X |"
     end
 
+    defp rows(rows, xs) do
+      for {row, i} <- Enum.with_index(rows),
+          {cell, x} <- Enum.zip(row, xs),
+          cell != nil,
+          into: "",
+          do: text(x, 700 - i * 12, cell)
+    end
+
+    test "a line with one cell names a group of rows of a table without lines" do
+      data = [
+        ["System", "Dev", "Test"],
+        ["First one", "1.5", "2.5"],
+        ["Second one", "3.5", "4.5"],
+        [nil, "Ours"],
+        ["Third one", "5.5", "6.5"],
+        ["Fourth one", "7.5", "8.5"]
+      ]
+
+      assert Undoc.convert!(pdf_page(rows(data, [50, 200, 300]))) ==
+               "| System | Dev | Test |\n| --- | --- | --- |\n| First one | 1.5 | 2.5 |\n" <>
+                 "| Second one | 3.5 | 4.5 |\n| | Ours | |\n| Third one | 5.5 | 6.5 |\n" <>
+                 "| Fourth one | 7.5 | 8.5 |"
+    end
+
+    test "a title in larger type is between two tables, not in one" do
+      table = [["Month", "Shows", "Net"], ["June", "10", "1.5"], ["July", "20", "2.5"]]
+      title = "BT /F1 14 Tf 50 660 Td (Totals) Tj ET\n"
+
+      below =
+        for {row, i} <- Enum.with_index(table),
+            {cell, x} <- Enum.zip(row, [50, 200, 300]),
+            into: "",
+            do: text(x, 642 - i * 12, cell)
+
+      markdown = Undoc.convert!(pdf_page(rows(table, [50, 200, 300]) <> title <> below))
+      assert length(Undoc.tables(markdown)) == 2
+      assert markdown =~ ~r/^#* ?Totals$/m
+    end
+
+    test "names with a number are part of the header, and a small mark of its line" do
+      data = [["Method", "SST-2", "RTE"], ["Base", "91.5", "80.1"], ["Large", "93.5", "82.1"]]
+      mark = "BT /F1 6 Tf 73 692 Td (L) Tj ET\n"
+      title = text(200, 712, "Dev-1 set")
+
+      assert Undoc.convert!(pdf_page(title <> rows(data, [50, 200, 300]) <> mark)) =~
+               ~r/\| BaseL \| 91.5 \| 80.1 \|/
+    end
+
     test "tables without lines come from columns that line up" do
       rows = [{"Item", "Qty", "Price"}, {"Pen", "", "1.50"}, {"Paper", "10", "4.00"}]
 

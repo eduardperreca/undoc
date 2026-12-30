@@ -43,6 +43,16 @@ Chunks don't overlap, since they end where the text does. If your retrieval need
 that, [text_chunker](https://hex.pm/packages/text_chunker) can do it: tell it that
 the text is Markdown.
 
+## Tables and dates
+
+`Undoc.tables/1` takes the same pages and gives each table as rows of cells, with
+its headings and page. Use it to put the figures in a database, where a query
+answers better than a search by meaning.
+
+`Undoc.metadata/2` gives the title, the author and the dates of the file, to filter
+the search or to show with the source. They can be wrong, since many programs fill
+them in on their own.
+
 ## With Arcana
 
 [Arcana](https://hex.pm/packages/arcana) stores, embeds and searches documents in
