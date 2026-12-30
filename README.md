@@ -152,6 +152,9 @@ run conversions in a `Task` with [a timeout and a heap limit](guides/phoenix_upl
 
 ## Compared with MarkItDown
 
+[`bench`](https://github.com/eduardperreca/undoc/tree/main/bench) has a comparison
+with MarkItDown, xberg and pymupdf4llm that you can run, with what undoc gets wrong.
+
 The tests use MarkItDown's own fixtures and check for the same content. These
 differences are on purpose:
 
