@@ -8,6 +8,8 @@ Markdown that an LLM can read. A port of Microsoft's
 [MarkItDown](https://github.com/microsoft/markitdown) in pure Elixir: no
 Python, no NIFs, no external programs.
 
+![A PDF with two columns and a table becomes Markdown, then rows of cells and chunks](https://raw.githubusercontent.com/eduardperreca/undoc/main/.github/demo.gif)
+
 ```elixir
 iex> {:ok, markdown} = Undoc.convert_file("slides.pptx")
 iex> IO.puts(markdown)
