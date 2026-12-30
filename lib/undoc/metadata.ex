@@ -142,14 +142,13 @@ defmodule Undoc.Metadata do
 
   # Many programs write UTF-8 without saying it, and other text is hardly ever valid.
   defp pdf_text(bytes) do
-    if String.valid?(bytes) do
-      bytes
-    else
-      for <<byte <- bytes>>, into: "" do
-        if byte in 0x80..0xA0, do: elem(@pdf_doc, byte - 0x80), else: <<byte::utf8>>
-      end
-    end
+    if String.valid?(bytes),
+      do: bytes,
+      else: for(<<byte <- bytes>>, into: "", do: pdf_doc(byte))
   end
+
+  defp pdf_doc(byte) when byte in 0x80..0xA0, do: elem(@pdf_doc, byte - 0x80)
+  defp pdf_doc(byte), do: <<byte::utf8>>
 
   # "D:20240131093000+01'00'", where all that comes after the year can be missing.
   defp pdf_time(nil), do: nil

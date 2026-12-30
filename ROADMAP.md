@@ -45,12 +45,12 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 - [x] Financial reports with lines between the columns only
 - [x] Titles in small capitals, and levels from the numbers of the sections
 
-## 0.10: data, not only text
+## 0.10: data, not only text (done)
 
-- [ ] The tables of a document as rows ([#9](https://github.com/eduardperreca/undoc/issues/9))
-- [ ] Title, author and dates ([#8](https://github.com/eduardperreca/undoc/issues/8))
-- [ ] Tables without lines that have rows with a single cell ([#5](https://github.com/eduardperreca/undoc/issues/5))
-- [ ] Faster large spreadsheets ([#7](https://github.com/eduardperreca/undoc/issues/7))
+- [x] The tables of a document as rows ([#9](https://github.com/eduardperreca/undoc/issues/9))
+- [x] Title, author and dates ([#8](https://github.com/eduardperreca/undoc/issues/8))
+- [x] Tables without lines that have rows with a single cell ([#5](https://github.com/eduardperreca/undoc/issues/5))
+- [x] Faster large spreadsheets ([#7](https://github.com/eduardperreca/undoc/issues/7))
 
 ## Later
 

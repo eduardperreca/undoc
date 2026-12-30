@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.0
+
+- `Undoc.tables/1` gives the tables of a converted document as rows of cells, with
+  their headings and page.
+- `Undoc.metadata/2` gives the title, the author and the dates of PDF, Office,
+  OpenDocument, EPUB, HTML and mail files.
+- PDF tables without lines stay whole when a row has a single cell, such as the name
+  of a group. They used to come out in pieces, with some rows as text.
+- In those tables, column names with a number ("SST-2") are part of the header, and
+  small raised letters stay on their line.
+
 ## 0.9.0
 
 - `Undoc.chunks/2` splits a converted document for embeddings. Each chunk has the

@@ -92,4 +92,23 @@ defmodule Undoc.ChunksTest do
     assert_raise ArgumentError, fn -> Undoc.chunks("a", max: 0) end
     assert_raise ArgumentError, fn -> Undoc.chunks("a", overlap: 1) end
   end
+
+  test "tables as rows, with their headings and page" do
+    pages = [
+      "# Invoice\n\n| Item | **Price** |\n| --- | --- |\n| Tea \\| milk | 2.50 |\n| | 1.00 |",
+      "Text\n\n## Notes\n\n| | |\n| --- | --- |\n| a\\_b | c |"
+    ]
+
+    assert Undoc.tables(pages) == [
+             %{
+               rows: [["Item", "Price"], ["Tea | milk", "2.50"], ["", "1.00"]],
+               headings: ["Invoice"],
+               page: 1
+             },
+             %{rows: [["", ""], ["a_b", "c"]], headings: ["Invoice", "Notes"], page: 2}
+           ]
+
+    assert [%{page: nil}, %{page: nil}] = Undoc.tables(Enum.join(pages, "\n\n"))
+    assert Undoc.tables("No table | here") == []
+  end
 end
