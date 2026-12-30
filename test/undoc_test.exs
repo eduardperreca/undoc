@@ -723,6 +723,13 @@ defmodule UndocTest do
              """
     end
 
+    test "a row of years is the header of a table" do
+      data = [["Product", "2024", "2025"], ["Green", "41.5", "48.5"], ["Black", "36.5", "35.5"]]
+
+      assert "| Product | 2024 | 2025 |\n| ---" <> _ =
+               Undoc.convert!(pdf_page(rows(data, [50, 200, 300])))
+    end
+
     test "a drawing that repeats its labels is not a table" do
       data = [
         ["Transaction", "Transaction", "Transaction"],

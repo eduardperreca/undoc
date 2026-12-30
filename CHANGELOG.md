@@ -10,6 +10,7 @@ with other converters found:
 - Tables on their side are found. They used to come out as text.
 - The last rows of a table without lines stay in it when a figure is under two columns.
 - `$`, `€` and `£` are in the cell of the figure they belong to, not of the one before.
+- A first row of years ("2024", "2025") is the header.
 - Drawings that repeat the same labels are no longer tables.
 - The text between two tables no longer moves above the first one.
 
