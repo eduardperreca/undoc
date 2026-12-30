@@ -301,13 +301,11 @@ defmodule Undoc.Pdf.Table do
     do: if(figures?(first), do: [Enum.map(first, fn _ -> "" end) | rows], else: rows)
 
   defp figures?(row) do
-    filled = Enum.reject(row, &(&1 == ""))
+    # Years are the names of columns, and say nothing in a row that has other figures.
+    filled = Enum.reject(row, &(&1 =~ ~r/\A((19|20)\d\d)?\z/))
 
-    # Years are the names of columns.
     figures =
-      filled
-      |> Enum.reject(&(&1 =~ ~r/\A(19|20)\d\d\z/))
-      |> Enum.count(&(&1 =~ ~r/\A(\D{0,2}\d[\d.,]*([-–]\d+\.\d+|\D{0,2})|[-–—])\z/u))
+      Enum.count(filled, &(&1 =~ ~r/\A(\D{0,2}\d[\d.,]*([-–]\d+\.\d+|\D{0,2})|[-–—])\z/u))
 
     # Half is enough: the first cell of a row of data is often its name.
     figures > 0 and figures * 2 >= length(filled)

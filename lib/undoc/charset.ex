@@ -89,13 +89,11 @@ defmodule Undoc.Charset do
   def name(label) when is_binary(label) do
     name = label |> String.downcase() |> String.replace(~r/[^a-z0-9]/, "")
     name = Regex.replace(~r/\Acp(?=\d)|\Axcp(?=\d)/, name, "windows")
-    name = @aliases[name] || dos(name) || name
+    name = @aliases[name] || @dos[name] || name
     if name in @single or name in @double or name in @other, do: name
   end
 
   def name(nil), do: nil
-
-  defp dos(name), do: @dos[name]
 
   # `name` is one that name/1 gave. Codes that aren't used become U+FFFD.
   def decode(bytes, "utf8"), do: String.replace_invalid(bytes)
@@ -121,10 +119,23 @@ defmodule Undoc.Charset do
     defp table(unquote(name)), do: @table
   end
 
-  defp utf16(bytes, order) do
-    case :unicode.characters_to_binary(bytes, {:utf16, order}) do
-      text when is_binary(text) -> text
-      {_, text, _} -> text
+  defp utf16(bytes, order), do: unicode(bytes, {:utf16, order})
+
+  # Half a character, as text cut in the middle has, takes only itself away.
+  def unicode(bytes, encoding), do: bytes |> unicode(encoding, []) |> IO.iodata_to_binary()
+
+  defp unicode(bytes, encoding, acc) do
+    unit = if match?({:utf32, _}, encoding), do: 4, else: 2
+
+    case :unicode.characters_to_binary(bytes, encoding) do
+      {:error, text, <<_::binary-size(^unit), rest::binary>>} ->
+        unicode(rest, encoding, [acc, text, "\uFFFD"])
+
+      {_, text, _} ->
+        [acc, text]
+
+      text ->
+        [acc, text]
     end
   end
 

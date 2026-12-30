@@ -20,7 +20,7 @@ defmodule Undoc.Pdf do
     budget = opts[:budget]
     {objects, trailers} = Parser.objects(binary, budget, opts[:password])
     get = &Parser.resolve(&1, objects)
-    decode = &Parser.decode(&1, budget)
+    decode = &Parser.decode(&1, budget, get)
 
     pages = objects |> root(trailers, get) |> page_dicts(get)
     if pages == [], do: raise(Undoc.Error, reason: {:malformed, :no_pages})
@@ -63,7 +63,7 @@ defmodule Undoc.Pdf do
 
       case get.(node["Kids"]) do
         kids when is_list(kids) ->
-          inherited = Map.take(node, ["Resources", "MediaBox", "CropBox"])
+          inherited = Map.take(node, ["Resources", "MediaBox", "CropBox", "Rotate"])
           seen = Map.put(seen, ref, true)
           Enum.flat_map_reduce(kids, seen, &page_tree(&1, inherited, get, &2))
 
@@ -84,8 +84,29 @@ defmodule Undoc.Pdf do
       |> Enum.filter(&match?({:stream, _, _}, &1))
       |> Enum.map_join("\n", context.decode)
 
-    context = Map.put(context, :box, box(page, context.get))
-    run(content, new_state(page["Resources"], @identity, fonts, 0), context)
+    turned = turned(context.get.(page["Rotate"]))
+    context = Map.put(context, :box, page |> box(context.get) |> turn(turned))
+    run(content, new_state(page["Resources"], turned, fonts, 0), context)
+  end
+
+  # A page can be shown on its side, clockwise.
+  defp turned(angle) when is_integer(angle) do
+    case Integer.mod(angle, 360) do
+      90 -> {0.0, -1.0, 1.0, 0.0, 0.0, 0.0}
+      180 -> {-1.0, 0.0, 0.0, -1.0, 0.0, 0.0}
+      270 -> {0.0, 1.0, -1.0, 0.0, 0.0, 0.0}
+      _ -> @identity
+    end
+  end
+
+  defp turned(_), do: @identity
+
+  defp turn(nil, _matrix), do: nil
+
+  defp turn({left, bottom, right, top}, matrix) do
+    {x1, y1} = point({left, bottom}, matrix)
+    {x2, y2} = point({right, top}, matrix)
+    {min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)}
   end
 
   defp new_state(resources, ctm, fonts, depth) do
@@ -192,7 +213,7 @@ defmodule Undoc.Pdf do
     end
   end
 
-  defp op("m", [x, y], s, _), do: %{s | point: {x, y}}
+  defp op("m", [x, y], s, _), do: %{s | point: {x, y}, path: [:move | s.path]}
 
   defp op("l", [x, y], %{point: {_, _} = from} = s, _),
     do: %{s | point: {x, y}, path: [{:line, from, {x, y}, s.ctm} | s.path]}
@@ -208,6 +229,7 @@ defmodule Undoc.Pdf do
       Enum.flat_map(s.path, fn
         {:line, from, to, ctm} -> [edge(from, to, ctm)]
         {:box, sides} -> sides
+        :move -> []
       end)
 
     %{s | edges: Enum.reject(edges, &is_nil/1) ++ s.edges, path: []}
@@ -215,7 +237,7 @@ defmodule Undoc.Pdf do
 
   # Many programs draw a line as a filled box that is very thin.
   defp op(op, _, s, _) when op in ~w(f F f*) do
-    edges = for {:box, sides} <- s.path, edge = thin(sides), do: edge
+    edges = for sides <- boxes(s.path), edge = thin(sides), do: edge
     %{s | edges: edges ++ s.edges, path: []}
   end
 
@@ -228,6 +250,25 @@ defmodule Undoc.Pdf do
     Budget.spend(context.budget, :made, 16 * (map_size(font.chars) + map_size(font.widths)))
     font
   end
+
+  # The sides of what can be a box: a rectangle, or four lines, the last of which may
+  # be left out.
+  defp boxes(path) do
+    path
+    |> Enum.chunk_by(&match?({:line, _, _, _}, &1))
+    |> Enum.flat_map(fn
+      [{:line, _, last, ctm}, _, {:line, first, _, _}] = lines ->
+        [[edge(last, first, ctm) | sides(lines)]]
+
+      [{:line, _, _, _}, _, _, _] = lines ->
+        [sides(lines)]
+
+      others ->
+        for {:box, sides} <- others, do: sides
+    end)
+  end
+
+  defp sides(lines), do: for({:line, from, to, ctm} <- lines, do: edge(from, to, ctm))
 
   # An image fills a square of side 1, which the matrix puts on the page. Its text
   # is kept with the runs, to know what was drawn before and after it.

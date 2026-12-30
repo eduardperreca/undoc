@@ -14,8 +14,8 @@ defmodule Undoc.Notebook do
 
       case cell["cell_type"] do
         "markdown" -> source
-        "code" -> "```#{language}\n#{source}\n```"
-        _ -> "```\n#{source}\n```"
+        "code" -> Undoc.Html.fence(source, language)
+        _ -> Undoc.Html.fence(source, "")
       end
     end)
   end

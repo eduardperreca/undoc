@@ -175,15 +175,17 @@ defmodule Undoc.Metadata do
 
   # "Fri, 31 Jan 2024 09:30:00 +0100". Zones with a name are GMT, or out of use.
   defp mail_time(text) do
-    with [_, day, month, year, hour, minute, second | zone] <-
+    with [_, day, month, year, hour, minute | rest] <-
            Regex.run(
-             ~r/(\d{1,2}) ([a-z]{3})[a-z]* (\d{4}) (\d\d):(\d\d)(?::(\d\d))?(?: ([+-]\d\d)(\d\d))?/i,
+             ~r/(\d{1,2}) ([a-z]{3})[a-z]* (\d{4}) (\d{1,2}):(\d\d)(?::(\d\d))?(?: ([+-]\d\d)(\d\d))?/i,
              text
            ),
          month when month != nil <- Enum.find_index(@months, &(&1 == String.downcase(month))) do
+      # What is missing at the end is not in the list.
+      {second, zone} = List.pop_at(rest, 0, "")
       second = if second == "", do: "00", else: second
       zone = if zone == [], do: "Z", else: Enum.join(zone, ":")
-      "#{year}-#{two(month + 1)}-#{two(day)}T#{hour}:#{minute}:#{second}#{zone}"
+      "#{year}-#{two(month + 1)}-#{two(day)}T#{two(hour)}:#{minute}:#{second}#{zone}"
     else
       _ -> nil
     end
@@ -202,7 +204,7 @@ defmodule Undoc.Metadata do
           n
 
         <<30::little-32, n::little-32, text::binary-size(n), _::binary>> ->
-          old_text(text, charset)
+          Text.decode(text, charset: charset)
 
         <<64::little-32, ticks::little-64, _::binary>> ->
           Ole.time(ticks)
@@ -214,8 +216,6 @@ defmodule Undoc.Metadata do
       _ -> nil
     end
   end
-
-  defp old_text(bytes, charset), do: Text.decode(bytes, charset: charset)
 
   # In UTC, which is also what a time without a zone is taken for.
   defp time(nil), do: nil

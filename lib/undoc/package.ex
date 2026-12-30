@@ -21,6 +21,23 @@ defmodule Undoc.Package do
     end
   end
 
+  # The part that an Office file starts from. Nearly all call it `default`.
+  def main(zip, default) do
+    names = Zip.names(zip)
+
+    targets =
+      for rel <- children(xml(zip, "_rels/.rels"), "Relationship"),
+          rel |> attr("Type") |> to_string() |> Path.basename() == "officeDocument",
+          do: resolve("", attr(rel, "Target") || "")
+
+    Enum.find(targets, default, &(&1 in names))
+  end
+
+  # The part of a type among the relationships of another.
+  def part(rels, type, default) do
+    Enum.find_value(rels, default, fn {_, {kind, path}} -> if kind == type, do: path end)
+  end
+
   # Resolves an href found in `part`: ("ppt/slides/s1.xml", "../media/a.png").
   def resolve(_part, "/" <> absolute), do: absolute
 

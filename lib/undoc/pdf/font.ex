@@ -95,6 +95,23 @@ defmodule Undoc.Pdf.Font do
               Pi Sigma Upsilon Phi Psi Omega),
            ~w(α β γ δ ϵ ε ζ η θ ϑ ι κ λ μ ν ξ π ρ σ ς τ υ ϕ φ χ ψ ω Γ Δ Θ Λ Ξ Π Σ Υ Φ Ψ Ω)
          )
+  @greek_text Enum.zip(
+                ~w(Alpha Beta Epsilon Zeta Eta Iota Kappa Mu Nu Omicron Rho Tau Chi omicron
+                   alphatonos epsilontonos etatonos iotatonos omicrontonos upsilontonos omegatonos
+                   Alphatonos Epsilontonos Etatonos Iotatonos Omicrontonos Upsilontonos Omegatonos
+                   iotadieresis upsilondieresis iotadieresistonos upsilondieresistonos Iotadieresis
+                   Upsilondieresis),
+                ~w(Α Β Ε Ζ Η Ι Κ Μ Ν Ο Ρ Τ Χ ο ά έ ή ί ό ύ ώ Ά Έ Ή Ί Ό Ύ Ώ ϊ ϋ ΐ ΰ Ϊ Ϋ)
+              )
+  # Adobe has numbers for the Cyrillic letters.
+  @cyrillic Enum.zip(
+              Enum.concat([10_017..10_062, 10_065..10_110, [10_145, 10_193, 61_352]]),
+              ~w(А Б В Г Д Е Ё Ж З И Й К Л М Н О П Р С Т У Ф Х Ц Ч Ш Щ Ъ Ы Ь Э Ю Я
+                 Ґ Ђ Ѓ Є Ѕ І Ї Ј Љ Њ Ћ Ќ Ў
+                 а б в г д е ё ж з и й к л м н о п р с т у ф х ц ч ш щ ъ ы ь э ю я
+                 ґ ђ ѓ є ѕ і ї ј љ њ ћ ќ ў Џ џ №)
+            )
+            |> Enum.map(fn {number, letter} -> {"afii#{number}", letter} end)
   @math Enum.zip(
           ~w(lessequal greaterequal arrowright arrowleft arrowboth arrowup arrowdown arrowdblright
              arrowdblleft arrowdblboth mapsto element existential universal union intersection
@@ -111,6 +128,8 @@ defmodule Undoc.Pdf.Font do
   @glyphs Enum.zip(@ascii, Enum.map(32..126, &<<&1::utf8>>))
           |> Enum.concat(Enum.zip(@latin1, Enum.map(160..255, &<<&1::utf8>>)))
           |> Enum.concat(@greek)
+          |> Enum.concat(@greek_text)
+          |> Enum.concat(@cyrillic)
           |> Enum.concat(@math)
           |> Map.new()
           |> Map.merge(@more)

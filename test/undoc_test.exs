@@ -112,9 +112,29 @@ defmodule UndocTest do
                "3. a\n   * b\n   * c\n4. d"
     end
 
+    test "lists in no item, tables with a form inside, and titles in a link" do
+      assert html("<ul><li>one</li><ul><li>two</li></ul><li>three</li></ul>") ==
+               "* one\n  * two\n* three"
+
+      assert html("<table><form><tr><td>a</td><td>b</td></tr></form></table>") =~ "| a | b |"
+
+      assert html("<a href='/x'><div><h2>Title</h2></div><p>Body</p></a>") ==
+               "## [Title](/x)\n\nBody"
+    end
+
     test "the caption of a table goes above it" do
       assert html("<table><caption>Sales</caption><tr><td>a</td></tr></table>") ==
                "Sales\n\n| a |\n| --- |"
+    end
+
+    test "words in tags with a space between them stay apart" do
+      assert html("<p><b>a</b> <i>b</i>\n<a href='/x' title='> <'>c</a></p>") ==
+               ~s|**a** *b* [c](/x "> <")|
+    end
+
+    test "highlighted code keeps its lines and spaces" do
+      assert html("<pre><b>else:</b>\n\n\n    <b>return</b> 1</pre>") ==
+               "```\nelse:\n\n\n    return 1\n```"
     end
 
     test "code keeps its layout and isn't escaped" do
@@ -198,6 +218,94 @@ defmodule UndocTest do
 
       assert Undoc.convert!(docx(body, [{"word/numbering.xml", numbering}])) ==
                "1. a\n   * b\n2. c\n\nx\n\n3. d"
+    end
+
+    test "styles based on others, and levels of a paragraph, give titles" do
+      style = fn id, inner -> ~s(<w:style w:styleId="#{id}">#{inner}</w:style>) end
+
+      styles =
+        ~s(<w:styles xmlns:w="w">) <>
+          style.("H", ~s(<w:name w:val="heading 1"/>)) <>
+          style.("Mine", ~s(<w:name w:val="Mine"/><w:basedOn w:val="H"/>)) <>
+          style.("Toc", ~s(<w:basedOn w:val="H"/><w:pPr><w:outlineLvl w:val="9"/></w:pPr>)) <>
+          style.("Loop", ~s(<w:basedOn w:val="Loop"/>)) <> "</w:styles>"
+
+      p = fn props, text -> "<w:p><w:pPr>#{props}</w:pPr><w:r><w:t>#{text}</w:t></w:r></w:p>" end
+
+      body =
+        p.(~s(<w:pStyle w:val="Mine"/>), "Inherited") <>
+          p.(~s(<w:pStyle w:val="Toc"/>), "Contents") <>
+          p.(~s(<w:pStyle w:val="Loop"/>), "Loop") <> p.(~s(<w:outlineLvl w:val="1"/>), "Own")
+
+      assert Undoc.convert!(docx(body, [{"word/styles.xml", styles}])) ==
+               "# Inherited\n\nContents\n\nLoop\n\n## Own"
+    end
+
+    test "items in a content control, line breaks and rows that start further right" do
+      item = fn text ->
+        ~s(<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>) <>
+          "<w:r><w:t>#{text}</w:t></w:r></w:p>"
+      end
+
+      numbering =
+        ~s(<w:numbering xmlns:w="w"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0">) <>
+          ~s(<w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>) <>
+          ~s(<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>)
+
+      body = "#{item.("a")}<w:sdt><w:sdtContent>#{item.("b")}</w:sdtContent></w:sdt>#{item.("c")}"
+
+      assert Undoc.convert!(docx(body, [{"word/numbering.xml", numbering}])) == "1. a\n2. b\n3. c"
+
+      assert Undoc.convert!(docx("<w:p><w:r><w:t>one</w:t><w:cr/><w:t>two</w:t></w:r></w:p>")) ==
+               "one\ntwo"
+
+      cell = &"<w:tc><w:p><w:r><w:t>#{&1}</w:t></w:r></w:p></w:tc>"
+
+      table =
+        "<w:tbl><w:tr>#{cell.("a")}#{cell.("b")}</w:tr>" <>
+          ~s(<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>#{cell.("under b")}</w:tr></w:tbl>)
+
+      assert Undoc.convert!(docx(table)) =~ ~r/^\| +\| under b \|$/m
+    end
+
+    test "parts with other names, and links of the notes" do
+      rels = fn list ->
+        inner =
+          for {id, type, target} <- list,
+              do: ~s(<Relationship Id="#{id}" Type="t/#{type}" Target="#{target}"/>)
+
+        "<Relationships>#{inner}</Relationships>"
+      end
+
+      note =
+        ~s(<w:footnotes xmlns:w="w" xmlns:r="r"><w:footnote w:id="2"><w:p><w:hyperlink r:id="r1">) <>
+          "<w:r><w:t>site</w:t></w:r></w:hyperlink></w:p></w:footnote></w:footnotes>"
+
+      word =
+        zip([
+          {"_rels/.rels", rels.([{"r1", "officeDocument", "word/document2.xml"}])},
+          {"word/document2.xml",
+           ~s(<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>Hi</w:t></w:r></w:p></w:body></w:document>)},
+          {"word/_rels/document2.xml.rels",
+           rels.([{"r1", "image", "media/a.png"}, {"r2", "footnotes", "notes.xml"}])},
+          {"word/notes.xml", note},
+          {"word/_rels/notes.xml.rels", rels.([{"r1", "hyperlink", "/right"}])}
+        ])
+
+      assert Undoc.convert!(word) == "Hi\n\n[^2]: [site](right)"
+
+      excel =
+        zip([
+          {"xl/workbook.xml",
+           ~s(<workbook xmlns:r="r"><sheets><sheet name="S" r:id="r1"/></sheets></workbook>)},
+          {"xl/_rels/workbook.xml.rels",
+           rels.([{"r1", "worksheet", "s.xml"}, {"r2", "sharedStrings", "strings.xml"}])},
+          {"xl/strings.xml", "<sst><si><t>hello</t></si></sst>"},
+          {"xl/s.xml",
+           ~s(<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>)}
+        ])
+
+      assert Undoc.convert!(excel) =~ "hello"
     end
 
     test "footnotes" do
@@ -553,6 +661,38 @@ defmodule UndocTest do
                "| Two | 11.5 | 12.5 | 13.5 |"
     end
 
+    test "a page on its side has titles" do
+      title = "BT /F1 20 Tf 0 1 -1 0 100 50 Tm (Annual Report) Tj ET\n"
+      line = "BT /F1 10 Tf 0 1 -1 0 X 50 Tm (Some text that goes on for a while here.) Tj ET\n"
+      lines = for x <- [140, 152, 164], do: String.replace(line, "X", "#{x}")
+      page = pdf_page(title <> Enum.join(lines))
+
+      assert "# Annual Report\n\nSome" <> _ =
+               page
+               |> String.replace(
+                 "/Type /Page /",
+                 "/Type /Page /Rotate 90 /MediaBox [0 0 600 800] /"
+               )
+               |> Undoc.convert!()
+    end
+
+    test "borders drawn as thin filled shapes are lines" do
+      shape = fn x, y, w, h ->
+        "#{x} #{y} m #{x + w} #{y} l #{x + w} #{y + h} l #{x} #{y + h} l h f\n"
+      end
+
+      lines =
+        for(y <- [60, 80, 100], do: shape.(40, y, 200, 0.5)) ++
+          for x <- [40, 140, 240], do: shape.(x, 60, 0.5, 40)
+
+      words =
+        text(45, 85, "Name") <>
+          text(145, 85, "Price") <> text(45, 65, "Tea") <> text(145, 65, "250")
+
+      assert Undoc.convert!(pdf_page(Enum.join(lines) <> words)) ==
+               "| Name | Price |\n| --- | --- |\n| Tea | 250 |"
+    end
+
     test "powers of ten keep their exponent, and other raised numbers stay as they are" do
       raised = fn x, y, text -> "BT /F1 7 Tf #{x} #{y + 4} Td (#{text}) Tj ET\n" end
 
@@ -730,6 +870,11 @@ defmodule UndocTest do
                Undoc.convert!(pdf_page(rows(data, [50, 200, 300])))
     end
 
+    test "a year in a row of data doesn't make it the header" do
+      data = [["Rome", "1998", "12"], ["Oslo", "2001", "15"], ["Bonn", "2004", "18"]]
+      assert "| | | |\n" <> _ = Undoc.convert!(pdf_page(rows(data, [50, 200, 300])))
+    end
+
     test "a drawing that repeats its labels is not a table" do
       data = [
         ["Transaction", "Transaction", "Transaction"],
@@ -901,6 +1046,53 @@ defmodule UndocTest do
       assert_raise Undoc.Error, fn -> decode.(1000) end
     end
 
+    test "filters given by reference, and rows stored as differences" do
+      content = String.pad_trailing(text(50, 700, "Predicted text"), 48)
+      rows = for <<row::binary-size(8) <- content>>, do: :binary.bin_to_list(row)
+
+      # Each row in another way, as PNG does.
+      {data, _} =
+        rows
+        |> Enum.with_index()
+        |> Enum.map_reduce(List.duplicate(0, 8), fn {row, i}, up ->
+          kind = rem(i, 5)
+          lefts = [0 | row]
+          corners = [0 | up]
+
+          bytes =
+            for {x, a, b, c} <- Enum.zip([row, lefts, up, corners]) do
+              paeth = Enum.min_by([a, b, c], &abs(a + b - c - &1))
+              Integer.mod(x - elem({0, a, b, div(a + b, 2), paeth}, kind), 256)
+            end
+
+          {[kind | bytes], row}
+        end)
+
+      stream = data |> IO.iodata_to_binary() |> :zlib.compress()
+      parms = "/DecodeParms << /Predictor 12 /Columns 8 >>"
+
+      for filter <- ["/FlateDecode", "6 0 R", "[6 0 R]"] do
+        assert Undoc.convert!(
+                 pdf([
+                   {1, "<< /Type /Catalog /Pages 2 0 R >>"},
+                   {2, "<< /Kids [3 0 R] /Resources << /Font << /F1 4 0 R >> >> >>"},
+                   {3, "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>"},
+                   {4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"},
+                   {6, "/FlateDecode"},
+                   {5,
+                    "<< /Length #{byte_size(stream)} /Filter #{filter} #{parms} >>\nstream\n" <>
+                      stream <> "\nendstream"}
+                 ])
+               ) == "Predicted text"
+      end
+    end
+
+    test "Greek and Cyrillic letters by name" do
+      names = "/Alpha /alpha /omicron /Epsilon /alphatonos /afii10017 /afii10097 /afii10071"
+      font = "<< /Type /Font /Subtype /Type1 /Encoding << /Differences [65 #{names}] >> >>"
+      assert Undoc.convert!(pdf_page(text(50, 700, "ABCDEFGH"), font)) == "ΑαοΕάАяё"
+    end
+
     test "encrypted files and files without text are errors" do
       assert {:error, %{reason: :encrypted}} = Undoc.convert(pdf([], "/Encrypt 9 0 R"))
       assert {:error, %{reason: :no_text}} = Undoc.convert(pdf_page("0 0 m 9 9 l S"))
@@ -1014,6 +1206,51 @@ defmodule UndocTest do
     assert Undoc.convert!("a,b\r1,2\r", format: :csv) == "| a | b |\n| --- | --- |\n| 1 | 2 |"
   end
 
+  test "the separator of a csv is not one inside a name" do
+    csv = &Undoc.convert!(&1, format: :csv)
+    assert csv.(~s("Name, first, last";qty\nx;2)) =~ "| x | 2 |"
+    assert csv.("City, State, Zip\tqty\nRome\t2") =~ "| Rome | 2 |"
+  end
+
+  test "the categories of a chart can be in groups" do
+    points = fn list -> for {i, v} <- list, do: ~s(<c:pt idx="#{i}"><c:v>#{v}</c:v></c:pt>) end
+
+    chart =
+      ~s(<c:chartSpace xmlns:c="c"><c:ser><c:cat><c:multiLvlStrRef><c:multiLvlStrCache>) <>
+        "<c:lvl>#{points.([{0, "Q1"}, {1, "Q2"}, {2, "Q1"}, {3, "Q2"}])}</c:lvl>" <>
+        "<c:lvl>#{points.([{0, "2023"}, {2, "2024"}])}</c:lvl>" <>
+        "</c:multiLvlStrCache></c:multiLvlStrRef></c:cat>" <>
+        "<c:val>#{points.([{0, 1}, {1, 2}, {2, 3}, {3, 4}])}</c:val></c:ser></c:chartSpace>"
+
+    frame =
+      ~s(<p:graphicFrame><a:graphic><a:graphicData><c:chart r:id="c1"/></a:graphicData></a:graphic></p:graphicFrame>)
+
+    pptx =
+      zip([
+        {"ppt/presentation.xml",
+         ~s(<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId r:id="s1"/></p:sldIdLst></p:presentation>)},
+        {"ppt/_rels/presentation.xml.rels",
+         ~s(<Relationships><Relationship Id="s1" Type="slide" Target="s.xml"/></Relationships>)},
+        {"ppt/s.xml",
+         ~s(<p:sld xmlns:p="p" xmlns:a="a" xmlns:c="c" xmlns:r="r"><p:cSld><p:spTree>#{frame}</p:spTree></p:cSld></p:sld>)},
+        {"ppt/_rels/s.xml.rels",
+         ~s(<Relationships><Relationship Id="c1" Type="chart" Target="c.xml"/></Relationships>)},
+        {"ppt/c.xml", chart}
+      ])
+
+    markdown = Undoc.convert!(pptx)
+
+    for row <- ["2023 Q1 | 1", "2023 Q2 | 2", "2024 Q1 | 3", "2024 Q2 | 4"],
+        do: assert(markdown =~ row)
+  end
+
+  test "backticks in the code of a notebook don't end it" do
+    cell = %{cell_type: "code", source: "a = 1\n```\nb"}
+
+    assert Undoc.convert!(JSON.encode!(%{nbformat: 4, metadata: %{}, cells: [cell]})) ==
+             "````python\na = 1\n```\nb\n````"
+  end
+
   test "rss and atom" do
     rss = """
     <?xml version="1.0"?><rss xmlns:media="m"><channel><title>Blog</title><item><media:title>no</media:title>
@@ -1035,6 +1272,22 @@ defmodule UndocTest do
     assert Undoc.convert!(
              <<0xFF, 0xFE>> <> :unicode.characters_to_binary("café", :utf8, {:utf16, :little})
            ) == "café"
+  end
+
+  test "half a character in UTF-16 takes only itself away" do
+    bytes = <<0xFF, 0xFE, "a", 0, 0x00, 0xD8, "c", 0, "d", 0>>
+    assert Undoc.convert!(bytes) == "a\uFFFDcd"
+  end
+
+  test "dates of mails, with and without seconds and zone" do
+    for {date, time} <- [
+          {"Wed, 31 Jan 2024 09:30 GMT", ~U[2024-01-31 09:30:00Z]},
+          {"Wed, 31 Jan 2024 9:30:00 +0100", ~U[2024-01-31 08:30:00Z]},
+          {"31 Jan 2024 09:30 +0100", ~U[2024-01-31 08:30:00Z]}
+        ] do
+      mail = "From: a@b.c\nSubject: Hi\nDate: #{date}\n\nText"
+      assert {:ok, %{created_at: ^time}} = Undoc.metadata(mail, format: :eml)
+    end
   end
 
   test "text in other charsets" do
@@ -1166,6 +1419,37 @@ defmodule UndocTest do
     end
 
     @tag timeout: 20_000
+    test "a table in a text that repeats its cells" do
+      cell =
+        ~s(<table:table-cell table:number-columns-repeated="100"><text:p>#{String.duplicate("x", 5000)}</text:p></table:table-cell>)
+
+      row = ~s(<table:table-row table:number-rows-repeated="100">#{cell}</table:table-row>)
+
+      odt =
+        zip([
+          {"mimetype", "application/vnd.oasis.opendocument.text"},
+          {"content.xml",
+           ~s(<office:document-content xmlns:office="o" xmlns:table="t" xmlns:text="x"><office:body><office:text>) <>
+             "<table:table>#{row}</table:table></office:text></office:body></office:document-content>"}
+        ])
+
+      assert {:error, %{reason: :too_large}} = Undoc.convert(odt, max_size: 1_000_000)
+    end
+
+    test "many bold pieces in a row, and a paragraph over many pages" do
+      runs = String.duplicate("<w:r><w:rPr><w:b/></w:rPr><w:t>a</w:t></w:r>", 60_000)
+      pages = List.duplicate(String.duplicate("word ", 80) <> "end", 4_000)
+
+      {time, _} =
+        :timer.tc(fn ->
+          assert "**aaa" <> _ = Undoc.convert!(docx("<w:p>#{runs}</w:p>"))
+          assert [%{pages: 1.._//1} | _] = Undoc.chunks(pages)
+        end)
+
+      # They took 20 and 100 seconds.
+      assert time < 10_000_000
+    end
+
     test "elements inside each other thousands of times" do
       many = &String.duplicate(&1, 20_000)
 
