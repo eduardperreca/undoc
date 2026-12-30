@@ -28,12 +28,19 @@ defmodule Undoc.Pdf do
     context = %{get: get, decode: decode, images: opts[:images], budget: budget}
 
     # Fonts are shared between pages, and parsing them is most of the work.
-    {pages, _seen} =
-      Enum.map_reduce(pages, {%{}, %{}}, fn page, {fonts, votes} ->
+    # A page is laid out while the next ones are read, and few are in memory at once.
+    pages =
+      pages
+      |> Stream.transform({%{}, %{}}, fn page, {fonts, votes} ->
         state = draw(page, context, fonts)
         {images, runs} = split_images(state.runs)
         {runs, votes} = prepare_rtl(runs, votes)
-        {layout(runs, state.edges, images), {state.fonts, votes}}
+        {[{runs, state.edges, images}], {state.fonts, votes}}
+      end)
+      |> Task.async_stream(&try_layout/1, timeout: :infinity)
+      |> Enum.map(fn
+        {:ok, {:ok, blocks}} -> blocks
+        {:ok, {kind, reason, stack}} -> :erlang.raise(kind, reason, stack)
       end)
 
     levels = heading_levels(pages, text_sizes(pages))
@@ -41,6 +48,13 @@ defmodule Undoc.Pdf do
 
     if Enum.all?(texts, &(&1 == "")), do: raise(Undoc.Error, reason: :no_text)
     texts
+  end
+
+  # A task that fails would take the caller down with it, so the error is raised there.
+  defp try_layout({runs, edges, images}) do
+    {:ok, layout(runs, edges, images)}
+  catch
+    kind, reason -> {kind, reason, __STACKTRACE__}
   end
 
   defp root(objects, trailers, get) do
