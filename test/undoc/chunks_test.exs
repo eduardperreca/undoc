@@ -73,13 +73,21 @@ defmodule Undoc.ChunksTest do
 
       letters = fn text -> String.replace(text, ~r/[\s|-]/u, "") end
       assert texts |> Enum.join() |> letters.() =~ letters.(String.duplicate("x", 90))
-      if max < 500, do: assert(Enum.all?(~w(Another 終わり two é), &(letters.(Enum.join(texts)) =~ &1)))
+
+      if max < 500,
+        do: assert(Enum.all?(~w(Another 終わり two é), &(letters.(Enum.join(texts)) =~ &1)))
     end
   end
 
   test "sizes can be tokens, and options are checked" do
     words = fn text -> text |> String.split() |> length() end
-    assert texts("one two three four five", max: 2, size: words) == ["one two", "three four", "five"]
+
+    assert texts("one two three four five", max: 2, size: words) == [
+             "one two",
+             "three four",
+             "five"
+           ]
+
     assert Undoc.chunks("") == []
     assert_raise ArgumentError, fn -> Undoc.chunks("a", max: 0) end
     assert_raise ArgumentError, fn -> Undoc.chunks("a", overlap: 1) end
