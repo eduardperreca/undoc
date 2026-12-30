@@ -27,7 +27,7 @@ defmodule Undoc.Pdf do
 
     context = %{get: get, decode: decode, images: opts[:images], budget: budget}
 
-    # Fonts are shared between pages, and parsing them is most of the work.
+    # Fonts are shared between pages.
     # A page is laid out while the next ones are read, and few are in memory at once.
     pages =
       pages
@@ -532,7 +532,7 @@ defmodule Undoc.Pdf do
   defp heading_levels(_pages, sizes) when sizes == %{}, do: %{body: 0}
 
   defp heading_levels(pages, sizes) do
-    body = most_common(sizes)
+    body = body_size(sizes)
 
     sizes_by_page =
       for blocks <- pages,
@@ -673,6 +673,13 @@ defmodule Undoc.Pdf do
       text |> String.split(@split_word) |> Enum.map_join("-\n", &Enum.join(String.split(&1), " "))
 
     String.duplicate("#", level) <> " " <> title
+  end
+
+  # Of two sizes with nearly as much text, as the lines of a report and its figures can
+  # have, the larger one is no title.
+  defp body_size(sizes) do
+    most = sizes |> Map.values() |> Enum.max()
+    Enum.max(for {size, n} <- sizes, n >= most * 0.8, do: size)
   end
 
   defp most_common(sizes), do: sizes |> Enum.max_by(fn {size, n} -> {n, size} end) |> elem(0)

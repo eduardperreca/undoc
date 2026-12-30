@@ -252,6 +252,8 @@ defmodule Undoc.Pdf.Parser do
       <<c, rest::binary>> when c in @delimiters -> {{:op, <<c>>}, rest}
       <<c, _::binary>> = rest when c in ?0..?9 -> integer(rest, 0, 1, rest)
       <<?-, c, _::binary>> = rest when c in ?0..?9 -> integer(from(rest, 1), 0, -1, rest)
+      # Files made to be read aloud have lists with millions of them.
+      <<"null", c, _::binary>> = rest when c in @space -> {nil, from(rest, 4)}
       rest -> rest |> word() |> atom()
     end
   end
