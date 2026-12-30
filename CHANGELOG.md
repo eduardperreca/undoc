@@ -3,7 +3,8 @@
 ## Unreleased
 
 - PDFs are read 8 to 40% faster on a computer with 8 cores: a page is laid out while the
-  next ones are read.
+  next ones are read. Files with tags for screen readers gain a bit more.
+- In a PDF with nearly as much text in two sizes, the larger one is no longer a title.
 
 ## 0.12.0
 
