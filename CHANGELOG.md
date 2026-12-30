@@ -4,8 +4,16 @@
 
 - `Undoc.chunks/2` splits a converted document for embeddings. Each chunk has the
   headings and the pages it comes from. Tables keep their header in every part.
+- PDFs no longer lose characters of some fonts: ligatures ("Office" came out as
+  "Of ce"), decimal points and signs in formulas (`0.50` came out as `0 50`), bullets,
+  accents, and the Symbol and ZapfDingbats fonts.
+- PDF tables with lines between the columns only, as in financial reports, get a row
+  for each line of figures. They used to come out as one row.
+- A footnote or a footer that a PDF draws first no longer moves the text above it
+  ahead of the other columns.
 - In PDFs, "3.1 Setup" is a level below "3 Results" also when both are set in the
-  same size.
+  same size. Titles in small capitals are headings, and words split between the two
+  lines of a title are joined.
 
 ## 0.8.0
 

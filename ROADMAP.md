@@ -38,12 +38,26 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 - [x] Exponents in powers of ten
 - [x] Text drawn twice
 
+## 0.9: ready for LLMs (done)
+
+- [x] `Undoc.chunks/2`: pieces for embeddings, with their headings and pages
+- [x] No character lost to fonts with ligatures, symbols or incomplete maps
+- [x] Financial reports with lines between the columns only
+- [x] Titles in small capitals, and levels from the numbers of the sections
+
+## 0.10: data, not only text
+
+- [ ] The tables of a document as rows ([#9](https://github.com/eduardperreca/undoc/issues/9))
+- [ ] Title, author and dates ([#8](https://github.com/eduardperreca/undoc/issues/8))
+- [ ] Tables without lines that have rows with a single cell ([#5](https://github.com/eduardperreca/undoc/issues/5))
+- [ ] Faster large spreadsheets ([#7](https://github.com/eduardperreca/undoc/issues/7))
+
 ## Later
 
-- [ ] Tables in pages with three columns of text or more
+- [ ] Tables in pages with three columns of text or more ([#6](https://github.com/eduardperreca/undoc/issues/6))
 - [ ] Scans in JBIG2, which needs a decoder
 
 ## 1.0
 
 - [ ] No change to the API for two releases
-- [ ] A public comparison with MarkItDown and pdftotext that anyone can run
+- [ ] A public comparison with other converters that anyone can run ([#10](https://github.com/eduardperreca/undoc/issues/10))
