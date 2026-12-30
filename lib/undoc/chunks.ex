@@ -27,6 +27,39 @@ defmodule Undoc.Chunks do
     |> Enum.map(&chunk(&1, is_list(input)))
   end
 
+  # The tables, for `Undoc.tables/1`.
+  def tables(input) do
+    blocks =
+      for {text, page} <- input |> List.wrap() |> Enum.with_index(1),
+          block <- blocks(text),
+          do: Map.put(block, :pages, page..page)
+
+    for %{block: %{kind: :table} = table} = unit <- units(blocks, [], [], []) do
+      %{
+        rows: for("|" <> _ = line <- [hd(table.header) | table.lines], do: cells(line)),
+        headings: unit.path,
+        page: if(is_list(input), do: table.pages.first)
+      }
+    end
+  end
+
+  defp cells(line) do
+    line
+    |> String.trim()
+    |> String.trim_leading("|")
+    |> String.replace(~r/(?<!\\)\|\z/, "")
+    |> String.split(~r/(?<!\\)\|/)
+    |> Enum.map(&plain/1)
+  end
+
+  # Without the marks around a whole cell, and the backslashes of the converters.
+  defp plain(cell) do
+    cell
+    |> String.trim()
+    |> String.replace(~r/\A(\*{1,3})([^*]+)\1\z/, "\\2")
+    |> String.replace(~r/\\([|*_])/, "\\1")
+  end
+
   # Blocks are what blank lines separate. A heading is one also without them, and
   # blank lines inside fenced code don't count.
   defp blocks(text) do

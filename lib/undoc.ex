@@ -45,8 +45,8 @@ defmodule Undoc do
   """
 
   alias Undoc.{Budget, Charset, Chunks, Csv, Docx, Eml, Epub, Feed, Html, Images, Msg}
-  alias Undoc.{Notebook, Odf, Ole}
-  alias Undoc.{Pdf, Pptx, Text, Xls, Xlsx, Zip}
+  alias Undoc.{Metadata, Notebook, Odf, Ole, Pdf, Pptx, Text, Xls}
+  alias Undoc.{Xlsx, Zip}
 
   @typedoc """
   The format of a document. `:feed` is RSS or Atom, `:csv` includes TSV, `:ipynb`
@@ -93,6 +93,17 @@ defmodule Undoc do
   known.
   """
   @type chunk :: %{text: String.t(), headings: [String.t()], pages: Range.t() | nil}
+
+  @typedoc "A table, the headings it is under, and its page if `tables/1` got pages."
+  @type table :: %{rows: [[String.t()]], headings: [String.t()], page: pos_integer | nil}
+
+  @typedoc "What `metadata/2` gives."
+  @type metadata :: %{
+          title: String.t() | nil,
+          author: String.t() | nil,
+          created_at: DateTime.t() | nil,
+          modified_at: DateTime.t() | nil
+        }
 
   @max_size 256 * 1024 * 1024
   @converters %{
@@ -191,6 +202,42 @@ defmodule Undoc do
   @spec chunks(String.t() | [String.t()], max: pos_integer, size: (String.t() -> non_neg_integer)) ::
           [chunk]
   def chunks(markdown_or_pages, opts \\ []), do: Chunks.split(markdown_or_pages, opts)
+
+  @doc """
+  The tables of a converted document, as rows of cells.
+
+  Takes what `chunks/2` does: the pages of `convert_pages/2`, or a string.
+
+      {:ok, pages} = Undoc.convert_pages(binary)
+
+      Undoc.tables(pages)
+      #=> [%{rows: [["Item", "Price"], ["Tea", "2.50"]], headings: ["Invoice"], page: 1}]
+
+  The first row is the header. Its cells are empty if the table has none. Cells are
+  text as the document shows it: `"1,250.00"`, not a number. A cell merged over
+  several columns or rows is in the first one, and the others are empty, but for the
+  titles over several columns in a PDF, which are part of the name of each.
+  """
+  @spec tables(String.t() | [String.t()]) :: [table]
+  def tables(markdown_or_pages), do: Chunks.tables(markdown_or_pages)
+
+  @doc """
+  What a document says of itself: its title, who wrote it, and when.
+
+      Undoc.metadata(binary)
+      #=> {:ok, %{title: "Report", author: "Ada", created_at: ~U[2024-01-31 09:30:00Z], modified_at: nil}}
+
+  What the file doesn't say is `nil`. PDF, Office, OpenDocument, EPUB, HTML and mail
+  can have it, and the other formats give only `nil`. The title and the author of a
+  mail are its subject and who sent it.
+
+  Many programs fill these in on their own, so they can be wrong: a title may be the
+  name of an old file. Times are in UTC, also when the file has no time zone, and a
+  date without a time is at midnight.
+  """
+  @spec metadata(binary, [option]) :: {:ok, metadata} | {:error, Undoc.Error.t()}
+  def metadata(binary, opts \\ []) when is_binary(binary),
+    do: attempt(binary, "", options!(opts), &Metadata.read(&1, binary, &2))
 
   @doc "Like `convert_file/2`, but returns the Markdown or raises `Undoc.Error`."
   @spec convert_file!(Path.t(), [option]) :: String.t()

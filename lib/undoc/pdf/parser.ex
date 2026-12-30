@@ -52,6 +52,15 @@ defmodule Undoc.Pdf.Parser do
   defp decrypt({:stream, dict, data}, key, number, generation) when key != nil,
     do: {:stream, dict, fn -> Crypt.decrypt(data, key, number, generation) end}
 
+  # The strings of a dictionary, such as the title. No text comes from those that are
+  # deeper.
+  defp decrypt(%{} = dict, key, number, generation) when key != nil do
+    Map.new(dict, fn
+      {name, {:string, data}} -> {name, {:string, Crypt.decrypt(data, key, number, generation)}}
+      other -> other
+    end)
+  end
+
   defp decrypt(object, _key, _number, _generation), do: object
 
   def resolve(value, objects, depth \\ 0)

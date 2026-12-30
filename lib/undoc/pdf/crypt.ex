@@ -3,7 +3,7 @@ defmodule Undoc.Pdf.Crypt do
   # Many encrypted PDFs open without asking for a password: the user password
   # is empty, and the encryption only restricts printing or editing. For the
   # others there is the `:password` option, which takes the password of the user or
-  # the one of the owner. Only streams are decrypted, since no text comes from other strings.
+  # the one of the owner.
 
   import Bitwise
 

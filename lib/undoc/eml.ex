@@ -20,6 +20,16 @@ defmodule Undoc.Eml do
     {render(subject, fields, Enum.join(texts, "\n\n"), files), files}
   end
 
+  # {the subject, who sent it, when}, as the message has them.
+  def headers(binary, opts) do
+    {headers, _body} = binary |> String.replace("\r\n", "\n") |> split()
+
+    [subject, from, date] =
+      for name <- ~w(subject from date), do: words(headers[name] || "", opts)
+
+    {subject, from, date}
+  end
+
   # The same layout for Outlook messages.
   def render(subject, fields, body, files) do
     fields = fields ++ [{"Attachments", Enum.map_join(files, ", ", &elem(&1, 0))}]
