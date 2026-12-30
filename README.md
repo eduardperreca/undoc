@@ -100,6 +100,17 @@ config :arcana,
   file_parsers: %{".docx" => Undoc.Arcana, ".pptx" => Undoc.Arcana, ".xlsx" => Undoc.Arcana}
 ```
 
+With [Jido](https://github.com/agentjido/jido), to let an agent read documents part by
+part, only in the directories you allow:
+
+```elixir
+use Jido.AI.Agent, name: "contract_agent", model: :fast, tools: [Undoc.Jido]
+
+ask_sync(pid, "When does contract.pdf expire?",
+  tool_context: %{allowed_file_roots: ["/srv/contracts"]}
+)
+```
+
 ## Guides
 
 - [Getting started](guides/getting_started.md)
