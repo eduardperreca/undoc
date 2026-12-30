@@ -8,12 +8,15 @@ KINDS = ["row", "heading", "order", "text", "item"]
 
 def plain(s):
     s = unicodedata.normalize("NFKC", html.unescape(s))
+    s = re.sub(r"<br\s*/?>", " ", s)
     s = re.sub(r"</?(b|i|u|em|strong|sup|sub|span|mark)\b[^>]*>", "", s)
     s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)
     s = re.sub(r"[‐‑‒–—−]", "-", s)
     s = s.translate(str.maketrans("“”‘’", "\"\"''"))
     s = re.sub(r"[*_`\\~]", "", s)
-    return re.sub(r"\s+", " ", s).strip()
+    s = re.sub(r"\s+", " ", s).strip()
+    # Some tools leave a space after emphasis: "*Held* :", "*Chevron* 's".
+    return re.sub(r" (?=[:;,.](\s|$)|'s\b)", "", s)
 
 
 def rows(md):
@@ -21,7 +24,7 @@ def rows(md):
     for tr in re.findall(r"<tr\b.*?</tr>", md, re.S | re.I):
         found.append(re.findall(r"<t[dh]\b[^>]*>(.*?)</t[dh]>", tr, re.S | re.I))
     # A currency sign may have a cell of its own or stay with its number.
-    return [[plain(re.sub(r"<br\s*/?>", " ", c)) for c in r] for r in found]
+    return [[plain(c) for c in r] for r in found]
 
 
 def number(c):
@@ -66,7 +69,9 @@ def main(out, failed):
     for tool in tools:
         for name, checks in CHECKS.items():
             f = pathlib.Path(out, tool, name + ".md")
-            md = f.read_text() if f.exists() else ""
+            if not f.exists():
+                continue
+            md = f.read_text()
             text, lines = plain(md).lower(), md.splitlines()
             for c in checks:
                 ok = passed(c, md, text, lines)
@@ -81,10 +86,21 @@ def main(out, failed):
     keys += [("kind", k) for k in KINDS] + [("file", f) for f in CHECKS]
     print("| | " + " | ".join(tools) + " |\n|" + " --- |" * (len(tools) + 1))
     for k in keys:
-        print(f"| {k[1]} | " + " | ".join("%d/%d" % score[t, k] for t in tools) + " |")
+        print(f"| {k[1]} | " + " | ".join("%d/%d" % score[t, k] if (t, k) in score else "-" for t in tools) + " |")
     if failed:
         print("\n" + "\n".join(bad))
 
 
+def test():
+    md = "| Total net sales <sup>(1)</sup> | $ | 94,930 | $89,498 |\n| Total | 94,930 89,498 |\n## **1. Intro**\n1) _New_ : a<br>b"
+    lines = md.splitlines()
+    assert has_row(rows(md)[0], ["Total net sales", "94,930", "89,498"])
+    assert not has_row(rows(md)[0], ["Total net sales", "89,498", "94,930"])
+    assert not has_row(rows(md)[1], ["Total", "94,930", "89,498"])
+    assert passed(("heading", "1. Intro"), md, "", lines) and not passed(("heading", "New"), md, "", lines)
+    assert passed(("item", "New: a b"), md, "", lines)
+
+
 if __name__ == "__main__":
+    test()
     main(sys.argv[1], "--failed" in sys.argv)

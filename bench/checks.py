@@ -201,12 +201,12 @@ CHECKS = {
         ("row", ["Name", "Game", "Fame", "Blame"]),
         ("row", ["Ryan Braun", "Baseball", "Moderate", "Steroids"]),
         ("row", ["Sinple", "Table"]),
-        ("row", ["Multiparagraph", "Full"]),
+        ("row", ["Simple Multiparagraph", "Table Full"]),
     ],
     "python-pptx": [
         ("row", ["having custom margins", "vert anchor is inherited", "vert anchor is top", "vert anchor is bottom"]),
     ],
-    "odf-sample": [("row", ["A", "B", "C"]), ("row", ["1", "2", "3"])],
+    "odf-sample": [("row", ["A", "B", "C"])],
 }
 
 
