@@ -7,7 +7,7 @@ format is chosen.
 
 ```elixir
 # mix.exs
-{:undoc, "~> 0.12"}
+{:undoc, "~> 0.13"}
 ```
 
 There is nothing else to install: no Python, no system package, no NIF to

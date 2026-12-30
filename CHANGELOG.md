@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
-- PDFs are read 8 to 40% faster on a computer with 8 cores: a page is laid out while the
-  next ones are read. Files with tags for screen readers gain a bit more.
+- PDFs with many pages are read in about half the time on a computer with 8 cores: the
+  pages are read at the same time. They are read one by one, as before, with an `:images`
+  function, and in a process with a `:max_heap_size`, so that the limit still holds.
+- Files with tags for screen readers are read faster.
 - In a PDF with nearly as much text in two sizes, the larger one is no longer a title.
 
 ## 0.12.0

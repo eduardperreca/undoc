@@ -63,13 +63,17 @@ defmodule Undoc.Pdf.Parser do
 
   defp decrypt(object, _key, _number, _generation), do: object
 
+  # `objects` is the map that objects/3 gives, or a table with the same.
   def resolve(value, objects, depth \\ 0)
 
   def resolve({:ref, number}, objects, depth) when depth < 32,
-    do: resolve(objects[number], objects, depth + 1)
+    do: number |> find(objects) |> resolve(objects, depth + 1)
 
   def resolve({:ref, _}, _objects, _depth), do: nil
   def resolve(value, _objects, _depth), do: value
+
+  defp find(number, %{} = objects), do: objects[number]
+  defp find(number, table), do: :ets.lookup_element(table, number, 2, nil)
 
   defp trailers(binary) do
     {found, _end} =

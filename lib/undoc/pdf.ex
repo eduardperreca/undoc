@@ -19,29 +19,46 @@ defmodule Undoc.Pdf do
   def pages(binary, opts) do
     budget = opts[:budget]
     {objects, trailers} = Parser.objects(binary, budget, opts[:password])
-    get = &Parser.resolve(&1, objects)
-    decode = &Parser.decode(&1, budget, get)
-
-    pages = objects |> root(trailers, get) |> page_dicts(get)
+    in_map = &Parser.resolve(&1, objects)
+    pages = objects |> root(trailers, in_map) |> page_dicts(in_map)
     if pages == [], do: raise(Undoc.Error, reason: {:malformed, :no_pages})
 
-    context = %{get: get, decode: decode, images: opts[:images], budget: budget}
+    # The pages are read at the same time. In a table they share the objects, which would
+    # be copied to each process otherwise, and the fonts that they find on their way.
+    table = :ets.new(:undoc_pdf, [:public, read_concurrency: true])
 
-    # Fonts are shared between pages.
-    # A page is laid out while the next ones are read, and few are in memory at once.
+    try do
+      :ets.insert(table, Map.to_list(objects))
+      get = &Parser.resolve(&1, table)
+      decode = &Parser.decode(&1, budget, get)
+      context = %{get: get, decode: decode, images: opts[:images], budget: budget, table: table}
+      texts(pages, context)
+    after
+      :ets.delete(table)
+    end
+  end
+
+  defp texts(pages, context) do
+    # The function that reads images belongs to the caller, and is called from there.
+    read = if context.images, do: &Stream.map/2, else: &in_tasks/2
+
     pages =
       pages
-      |> Stream.transform({%{}, %{}}, fn page, {fonts, votes} ->
-        state = draw(page, context, fonts)
-        {images, runs} = split_images(state.runs)
-        {runs, votes} = prepare_rtl(runs, votes)
-        {[{runs, state.edges, images}], {state.fonts, votes}}
+      |> read.(&read_page(&1, context))
+      |> Stream.transform(%{}, fn
+        {:rtl, runs, edges, images}, votes ->
+          # How a file writes brackets is seen in the pages up to this one.
+          {runs, votes} = Bidi.brackets(runs, votes)
+          {[{:rtl, runs, edges, images}], votes}
+
+        blocks, votes ->
+          {[blocks], votes}
       end)
-      |> Task.async_stream(&try_layout/1, timeout: :infinity)
-      |> Enum.map(fn
-        {:ok, {:ok, blocks}} -> blocks
-        {:ok, {kind, reason, stack}} -> :erlang.raise(kind, reason, stack)
+      |> in_tasks(fn
+        {:rtl, runs, edges, images} -> runs |> Bidi.non_joiners() |> layout(edges, images)
+        blocks -> blocks
       end)
+      |> Enum.to_list()
 
     levels = heading_levels(pages, text_sizes(pages))
     texts = page_texts(pages, levels)
@@ -50,11 +67,40 @@ defmodule Undoc.Pdf do
     texts
   end
 
-  # A task that fails would take the caller down with it, so the error is raised there.
-  defp try_layout({runs, edges, images}) do
-    {:ok, layout(runs, edges, images)}
-  catch
-    kind, reason -> {kind, reason, __STACKTRACE__}
+  defp read_page(page, context) do
+    state = draw(page, context)
+    {images, runs} = split_images(state.runs)
+    if rtl?(runs), do: {:rtl, runs, state.edges, images}, else: layout(runs, state.edges, images)
+  end
+
+  # Like Stream.map/2. A limit on the memory of the caller says nothing about that of the
+  # tasks, so who has set one gets the work done in its own process.
+  defp in_tasks(items, fun) do
+    {_, settings} = Process.info(self(), :garbage_collection)
+    if settings[:max_heap_size].size > 0, do: Stream.map(items, fun), else: tasks(items, fun)
+  end
+
+  # A task that fails would take the caller down with it, so what goes wrong is raised
+  # there.
+  defp tasks(items, fun) do
+    items
+    |> Task.async_stream(
+      fn item ->
+        # As in Undoc: most of the time would go in making the heap larger.
+        Process.flag(:min_heap_size, 100_000)
+
+        try do
+          {:ok, fun.(item)}
+        catch
+          kind, reason -> {kind, reason, __STACKTRACE__}
+        end
+      end,
+      timeout: :infinity
+    )
+    |> Stream.map(fn
+      {:ok, {:ok, result}} -> result
+      {:ok, {kind, reason, stack}} -> :erlang.raise(kind, reason, stack)
+    end)
   end
 
   defp root(objects, trailers, get) do
@@ -89,7 +135,7 @@ defmodule Undoc.Pdf do
     end
   end
 
-  defp draw(page, context, fonts) do
+  defp draw(page, context) do
     content =
       page["Contents"]
       |> context.get.()
@@ -100,7 +146,7 @@ defmodule Undoc.Pdf do
 
     turned = turned(context.get.(page["Rotate"]))
     context = Map.put(context, :box, page |> box(context.get) |> turn(turned))
-    run(content, new_state(page["Resources"], turned, fonts, 0), context)
+    run(content, new_state(context.get.(page["Resources"]), turned, %{}, 0), context)
   end
 
   # A page can be shown on its side, clockwise.
@@ -192,14 +238,7 @@ defmodule Undoc.Pdf do
   defp op("Tf", [{:name, name}, size], s, context) do
     ref = resource(s, "Font", name, context)
 
-    fonts =
-      Map.put_new_lazy(s.fonts, ref, fn ->
-        case context.get.(ref) do
-          %{} = dict -> load_font(dict, context)
-          _ -> nil
-        end
-      end)
-
+    fonts = Map.put_new_lazy(s.fonts, ref, fn -> font(ref, context) end)
     %{s | fonts: fonts, font: fonts[ref], size: size}
   end
 
@@ -215,7 +254,7 @@ defmodule Undoc.Pdf do
             _ -> s.ctm
           end
 
-        inner = new_state(dict["Resources"] || s.resources, ctm, s.fonts, depth + 1)
+        inner = new_state(context.get.(dict["Resources"]) || s.resources, ctm, s.fonts, depth + 1)
         inner = form |> context.decode.() |> run(inner, context)
         %{s | runs: inner.runs ++ s.runs, edges: inner.edges ++ s.edges, fonts: inner.fonts}
 
@@ -258,11 +297,22 @@ defmodule Undoc.Pdf do
   defp op("n", _, s, _), do: %{s | path: []}
   defp op(_op, _args, state, _context), do: state
 
-  # Fonts are kept, and a few bytes can fill one with 65,536 characters.
-  defp load_font(dict, context) do
-    font = Font.load(dict, context.get, context.decode)
-    Budget.spend(context.budget, :made, 16 * (map_size(font.chars) + map_size(font.widths)))
-    font
+  # Parsed by the first page that needs it. A few bytes can fill one with 65,536
+  # characters, so they count, once if two pages get here together.
+  defp font(ref, %{table: table} = context) do
+    with [] <- :ets.lookup(table, {:font, ref}),
+         %{} = dict <- context.get.(ref) do
+      font = Font.load(dict, context.get, context.decode)
+      size = 16 * (map_size(font.chars) + map_size(font.widths))
+
+      if :ets.insert_new(table, {{:font, ref}, font}),
+        do: Budget.spend(context.budget, :made, size)
+
+      font
+    else
+      [{_, font}] -> font
+      _ -> nil
+    end
   end
 
   # The sides of what can be a box: a rectangle, or four lines, the last of which may
@@ -740,15 +790,6 @@ defmodule Undoc.Pdf do
   defp label?(_block, _next), do: false
 
   # Makes one run of each line that has Hebrew or Arabic in it.
-  defp prepare_rtl(runs, votes) do
-    if rtl?(runs) do
-      {runs, votes} = Bidi.brackets(runs, votes)
-      {Bidi.non_joiners(runs), votes}
-    else
-      {runs, votes}
-    end
-  end
-
   defp rtl_lines(runs) do
     if rtl?(runs) do
       runs
