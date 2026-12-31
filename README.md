@@ -128,6 +128,7 @@ ask_sync(pid, "When does contract.pdf expire?",
 | --- | --- |
 | PDF | Text in reading order, columns included, with headings, paragraphs, tables and web links |
 | DOCX | Headings, nested lists, tables, links, footnotes, equations as LaTeX |
+| DOC | The same for Word 97 to 2003, without images and equations |
 | PPTX | Titles, text, tables, chart data and speaker notes, slide by slide |
 | XLSX, XLS | One table per sheet, with dates as dates |
 | ODT, ODS, ODP | The same as Word, Excel and PowerPoint |

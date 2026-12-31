@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Word files from 97 to 2003 (`.doc`) are read: headings, formats, nested lists, tables,
+  links, footnotes and text boxes, and their title, author and dates. Those of Word 95
+  and before are still an `:unsupported_format`.
+
 ## 0.14.2
 
 - Letters of the font Symbol are the right ones in Word and RTF files. "15 μg" could come
