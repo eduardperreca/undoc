@@ -45,7 +45,7 @@ defmodule Undoc do
           Undoc.convert_file("scan.pdf", images: fn image -> MyApp.OCR.read(image.data) end)
   """
 
-  alias Undoc.{Budget, Charset, Chunks, Csv, Docx, Eml, Epub, Feed, Html, Images, Msg}
+  alias Undoc.{Budget, Charset, Chunks, Csv, Doc, Docx, Eml, Epub, Feed, Html, Images, Msg}
   alias Undoc.{Metadata, Notebook, Odf, Ole, Package, Pdf, Pptx, Rtf, Text, Xls}
   alias Undoc.{Xlsx, Zip}
 
@@ -58,6 +58,7 @@ defmodule Undoc do
           :pdf
           | :docx
           | :pptx
+          | :doc
           | :xlsx
           | :xls
           | :odt
@@ -112,6 +113,7 @@ defmodule Undoc do
     pdf: Pdf,
     docx: Docx,
     pptx: Pptx,
+    doc: Doc,
     xlsx: Xlsx,
     xls: Xls,
     rtf: Rtf,
@@ -382,6 +384,7 @@ defmodule Undoc do
 
     cond do
       "__properties_version1.0" in names -> :msg
+      "WordDocument" in names -> :doc
       "Workbook" in names or "Book" in names -> :xls
       # Word, Excel and PowerPoint files with a password.
       "EncryptedPackage" in names -> raise Undoc.Error, reason: :encrypted

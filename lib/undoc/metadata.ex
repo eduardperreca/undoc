@@ -90,7 +90,7 @@ defmodule Undoc.Metadata do
     {subject, from, date, nil}
   end
 
-  defp fields(:xls, binary, opts) do
+  defp fields(format, binary, opts) when format in [:doc, :xls] do
     case binary |> Ole.open() |> Ole.read(<<5, "SummaryInformation">>) do
       <<_::binary-44, at::little-32, _::binary>> = stream when at < byte_size(stream) ->
         set = binary_part(stream, at, byte_size(stream) - at)

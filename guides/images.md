@@ -88,7 +88,7 @@ The function is not called for these, and the output is that of no option:
 - **Images the Markdown doesn't name**: backgrounds, slide layouts, headers and
   footers, and the cover of an EPUB when it is inside an `<svg>`. Those in Word
   footnotes are named, but have no text either.
-- **Images in HTML, Excel, RTF and other formats.** Links are never followed.
+- **Images in HTML, Excel, RTF, old Word files and other formats.** Links are never followed.
 
 Transparency, rotation and cropping set by the document are not applied: the image
 is as it is stored. A scan stored in strips comes one strip at a time.

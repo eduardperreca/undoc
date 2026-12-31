@@ -31,7 +31,7 @@ defmodule Undoc.Arcana do
 
   # Arcana doesn't say whether it gives a path or a binary, and an upload with the
   # text "/etc/passwd" looks like the first. Only documents are read from the disk.
-  @extensions ~w(.pdf .docx .docm .dotx .pptx .pptm .potx .xlsx .xlsm .xltx .xls .rtf .odt .ods .odp
+  @extensions ~w(.pdf .doc .dot .docx .docm .dotx .pptx .pptm .potx .xlsx .xlsm .xltx .xls .rtf .odt .ods .odp
                  .eml .msg .epub .html .htm .xhtml .rss .atom .xml .csv .tsv .ipynb .zip)
 
   @doc false
