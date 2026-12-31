@@ -273,7 +273,7 @@ defmodule Undoc.Html do
     end
   end
 
-  defp url(url) do
+  def url(url) do
     url
     |> String.replace(~r/\s/, "%20")
     |> String.replace("(", "%28")

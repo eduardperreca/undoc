@@ -5,7 +5,7 @@ defmodule Undoc.Pdf do
   # paragraphs apart, since a PDF stores none of those.
 
   alias Undoc.{Budget, Images}
-  alias Undoc.Pdf.{Bidi, Font, Hyphen, Image, Parser, Table}
+  alias Undoc.Pdf.{Bidi, Font, Hyphen, Image, Link, Parser, Table}
 
   # Floats, since whole numbers would grow without end when they are multiplied.
   @identity {1.0, 0.0, 0.0, 1.0, 0.0, 0.0}
@@ -70,6 +70,7 @@ defmodule Undoc.Pdf do
   defp read_page(page, context) do
     state = draw(page, context)
     {images, runs} = split_images(state.runs)
+    runs = page |> links(context) |> Link.mark(runs, context.budget)
     if rtl?(runs), do: {:rtl, runs, state.edges, images}, else: layout(runs, state.edges, images)
   end
 
@@ -147,6 +148,15 @@ defmodule Undoc.Pdf do
     turned = turned(context.get.(page["Rotate"]))
     context = Map.put(context, :box, page |> box(context.get) |> turn(turned))
     run(content, new_state(context.get.(page["Resources"]), turned, %{}, 0), context)
+  end
+
+  # The areas of the page that link to the web, as {address, box}.
+  defp links(page, context) do
+    matrix = turned(context.get.(page["Rotate"]))
+
+    for {url, corners} <- Link.areas(context.get.(page["Annots"]), context.get),
+        area = box(%{"MediaBox" => corners}, context.get),
+        do: {url, turn(area, matrix)}
   end
 
   # A page can be shown on its side, clockwise.
@@ -476,6 +486,7 @@ defmodule Undoc.Pdf do
           bold?: state.font.bold?,
           angle: pen.angle,
           glyphs: 1,
+          link: nil,
           letters?: letters?(text)
         }
 
@@ -545,11 +556,9 @@ defmodule Undoc.Pdf do
   end
 
   defp layout(runs, edges, images) do
-    {runs, tables} =
-      runs
-      |> powers([])
-      |> Enum.with_index(fn run, i -> Map.put(run, :at, i) end)
-      |> Table.extract(edges)
+    all = runs |> powers([]) |> Enum.with_index(fn run, i -> Map.put(run, :at, i) end)
+    {runs, tables} = Table.extract(all, edges)
+    tables = Link.tables(tables, all, runs)
 
     runs
     |> Enum.sort_by(& &1.at)
@@ -711,9 +720,12 @@ defmodule Undoc.Pdf do
     depth = depth(block.text)
 
     if depth > 1 and levels.numbered,
-      do: heading(block.text, level |> max(levels.numbered + depth - 1) |> min(6)),
-      else: heading(block.text, level)
+      do: heading(shown(block), level |> max(levels.numbered + depth - 1) |> min(6)),
+      else: heading(shown(block), level)
   end
+
+  # With its links. All that is decided from the text is decided without them.
+  defp shown(block), do: block[:linked] || block.text
 
   # A title goes on one line, but for words split by a hyphen, which `Hyphen` joins.
   @split_word ~r/(?<=\p{L})-\s*\n\s*(?=\p{Ll})|(?<=\p{Lu})-\s*\n\s*(?=\p{Lu})/u
@@ -767,11 +779,11 @@ defmodule Undoc.Pdf do
     |> with_next()
     |> Enum.map_join("\n\n", fn {block, next} ->
       cond do
-        label?(block, next) -> block.text
+        label?(block, next) -> shown(block)
         heading?(block, levels.body) -> numbered(block, levels[most_common(block.sizes)], levels)
         subheading?(block, levels.body) -> numbered(block, levels.bold, levels)
-        bold_title?(block, next, levels.body) -> heading(block.text, levels.bold)
-        true -> block.text
+        bold_title?(block, next, levels.body) -> heading(shown(block), levels.bold)
+        true -> shown(block)
       end
     end)
     # Single spaces, which are most of them, need no replacing.
@@ -816,10 +828,12 @@ defmodule Undoc.Pdf do
   defp join([first | _] = line) do
     left = line |> Enum.map(& &1.x) |> Enum.min()
     right = line |> Enum.map(&(&1.x + &1.width)) |> Enum.max()
+    text = Bidi.text(line)
 
     %{
       first
-      | text: Bidi.text(line),
+      | text: text,
+        link: Link.line(text, line),
         x: left,
         width: right - left,
         size: line |> Enum.reduce(%{}, &count_size(&2, &1.size, &1.glyphs)) |> most_common(),
@@ -847,7 +861,7 @@ defmodule Undoc.Pdf do
     for block <- Enum.reverse(blocks),
         text = IO.iodata_to_binary(block.text),
         String.trim(text) != "",
-        do: small_caps(%{block | text: text})
+        do: small_caps(%{block | text: text, linked: Link.text(block.linked)})
   end
 
   # Titles in small capitals are large letters and smaller ones: "1 INTRODUCTION".
@@ -875,6 +889,8 @@ defmodule Undoc.Pdf do
   defp grow(nil, _gap, run) do
     %{
       text: run.text,
+      # The same as {link, text}, last one first.
+      linked: [linked(run, "")],
       at: run.at,
       sizes: %{rounded(run.size) => run.glyphs},
       bold?: run.bold?,
@@ -890,6 +906,7 @@ defmodule Undoc.Pdf do
     %{
       block
       | text: [block.text, gap, run.text],
+        linked: [linked(run, gap) | block.linked],
         bold?: block.bold? and (run.bold? or String.trim(run.text) == ""),
         sizes: count_size(block.sizes, rounded(run.size), run.glyphs),
         left: min(block.left, run.x),
@@ -898,6 +915,9 @@ defmodule Undoc.Pdf do
         top: max(block.top, run.y + run.size)
     }
   end
+
+  defp linked(%{link: {link, text}}, gap), do: {link, [gap, text]}
+  defp linked(run, gap), do: {run.link, [gap, run.text]}
 
   defp count_size(sizes, size, glyphs), do: Map.update(sizes, size, glyphs, &(&1 + glyphs))
 

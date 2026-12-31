@@ -5,6 +5,9 @@
 - RTF files are read: headings, formats, nested lists, tables, links, footnotes and
   text boxes, in any charset, and their title, author and dates. They used to come out
   as raw RTF codes, with no error. Pictures are left out.
+- The web links of PDF files are kept, as `[text](address)`, in titles and tables too.
+  An address that goes over two lines is whole again. Links to other pages of the file
+  are left as text.
 
 ## 0.13.0
 
