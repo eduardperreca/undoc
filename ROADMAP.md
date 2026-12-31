@@ -52,12 +52,29 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 - [x] Tables without lines that have rows with a single cell ([#5](https://github.com/eduardperreca/undoc/issues/5))
 - [x] Faster large spreadsheets ([#7](https://github.com/eduardperreca/undoc/issues/7))
 
+## 0.11 to 0.13: agents, tables and speed (done)
+
+- [x] `Undoc.Jido`, an action to read documents from Jido agents
+- [x] A public comparison with other converters that anyone can run ([#10](https://github.com/eduardperreca/undoc/issues/10))
+- [x] Close columns of numbers, and tables on their side
+- [x] Pages of a PDF read at the same time
+
+## 0.14: nothing lost without a word
+
+- [ ] RTF files, which come out as raw codes today ([#19](https://github.com/eduardperreca/undoc/issues/19))
+- [ ] The links of PDF files ([#21](https://github.com/eduardperreca/undoc/issues/21))
+- [ ] Drawings and equations taken for tables ([#22](https://github.com/eduardperreca/undoc/issues/22))
+
+## 0.15: old Word files
+
+- [ ] Word 97 (`.doc`) ([#20](https://github.com/eduardperreca/undoc/issues/20))
+
 ## Later
 
 - [ ] Tables in pages with three columns of text or more ([#6](https://github.com/eduardperreca/undoc/issues/6))
-- [ ] Scans in JBIG2, which needs a decoder
+- [ ] Scans in JBIG2, which needs a decoder ([#23](https://github.com/eduardperreca/undoc/issues/23))
+- [ ] Title and dates of PDF files that have only XMP ([#24](https://github.com/eduardperreca/undoc/issues/24))
 
 ## 1.0
 
 - [ ] No change to the API for two releases
-- [ ] A public comparison with other converters that anyone can run ([#10](https://github.com/eduardperreca/undoc/issues/10))
