@@ -446,7 +446,8 @@ defmodule Undoc.Pdf.Table do
     |> Enum.map(fn line -> Enum.sort_by(line, & &1.x) end)
   end
 
-  defp line_text(runs) do
+  # The text of runs that are on one line, from left to right.
+  def line_text(runs) do
     text = if Enum.any?(runs, &Bidi.rtl?(&1.text)), do: Bidi.text(runs), else: ltr_text(runs)
     if tidy?(text), do: text, else: text |> String.replace(~r/\s+/u, " ") |> String.trim()
   end

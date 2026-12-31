@@ -62,7 +62,7 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 ## 0.14: nothing lost without a word
 
 - [x] RTF files, which came out as raw codes ([#19](https://github.com/eduardperreca/undoc/issues/19))
-- [ ] The links of PDF files ([#21](https://github.com/eduardperreca/undoc/issues/21))
+- [x] The links of PDF files ([#21](https://github.com/eduardperreca/undoc/issues/21))
 - [ ] Drawings and equations taken for tables ([#22](https://github.com/eduardperreca/undoc/issues/22))
 
 ## 0.15: old Word files
