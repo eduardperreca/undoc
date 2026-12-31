@@ -4,7 +4,7 @@ defmodule Undoc.Metadata do
   # `{title, author, created, modified}`, as text or as a date.
 
   import Undoc.Xml, only: [attr: 2, children: 2, child: 2, text_of: 1]
-  alias Undoc.{Eml, Epub, Msg, Ole, Package, Text, Zip}
+  alias Undoc.{Eml, Epub, Msg, Ole, Package, Rtf, Text, Zip}
   alias Undoc.Pdf.Parser
 
   def read(format, binary, opts) do
@@ -103,6 +103,8 @@ defmodule Undoc.Metadata do
         {nil, nil, nil, nil}
     end
   end
+
+  defp fields(:rtf, binary, opts), do: Rtf.info(binary, opts)
 
   # The others have no place for it.
   defp fields(_format, _binary, _opts), do: {nil, nil, nil, nil}
