@@ -31,6 +31,13 @@ defmodule Undoc.RtfTest do
     assert Undoc.convert!("{\\rtf1 \\'cf\\'f0\\'e8}", charset: "windows-1251") == "При"
   end
 
+  test "the font Symbol has Greek letters in the place of others" do
+    fonts = "{\\fonttbl{\\f0 Arial;}{\\f3\\fcharset2\\fprq2{\\*\\panose 05}Symbol;}}"
+
+    assert rtf("#{fonts}15 {\\f3 m}g m, {\\f3\\'b3} 5, {\\f3\\u-3987\\'6d}g, {\\f3\\u956 ?}g") ==
+             "15 μg m, ≥ 5, μg, μg"
+  end
+
   test "lists" do
     list = fn formats, id ->
       levels =

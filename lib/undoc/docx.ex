@@ -4,6 +4,7 @@ defmodule Undoc.Docx do
 
   import Undoc.Xml, only: [attr: 2, children: 2, child: 2, find: 2, text_of: 1]
   alias Undoc.{Html, Images, Math, Package, Zip}
+  alias Undoc.Pdf.Font
 
   # Properties, field codes and deleted text (tracked changes).
   @skip ~w(rPr pPr tblPr tblGrid trPr tcPr sectPr sdtPr sdtEndPr instrText del moveFrom Fallback)
@@ -109,6 +110,17 @@ defmodule Undoc.Docx do
   defp node({"r", _, _} = run, context), do: run(run, context)
   defp node({"t", _, _} = t, _), do: [text_of(t)]
   defp node({"tab", _, _}, _), do: [" "]
+
+  # ponytail: only of the font Symbol. The signs of Wingdings are left out.
+  defp node({"sym", _, _} = sym, _) do
+    with "Symbol" <- attr(sym, "w:font"),
+         {code, ""} <- sym |> attr("w:char") |> to_string() |> Integer.parse(16) do
+      List.wrap(Font.symbol(code))
+    else
+      _ -> []
+    end
+  end
+
   defp node({"noBreakHyphen", _, _}, _), do: ["-"]
   defp node({tag, _, _}, _) when tag in ~w(br cr), do: [{"br", [], []}]
   defp node({"oMathPara", _, _} = math, _), do: [{:raw, "\n\n$$#{Math.latex(math)}$$\n\n"}]
@@ -196,6 +208,8 @@ defmodule Undoc.Docx do
     props = child(run, "rPr")
 
     content = nodes(run, context)
+    font = props |> child("rFonts") |> attr("w:ascii")
+    content = if font == "Symbol", do: Enum.map(content, &symbols/1), else: content
     raised? = props |> child("vertAlign") |> attr("w:val") == "superscript"
 
     [{"b", "strong"}, {"i", "em"}, {"strike", "s"}]
@@ -204,6 +218,15 @@ defmodule Undoc.Docx do
       [{tag, [], content}]
     end)
   end
+
+  # Files that were in the old format have the codes of the font in their text.
+  defp symbols(text) when is_binary(text),
+    do:
+      Regex.replace(~r/[\x{F020}-\x{F0FF}]/u, text, fn <<c::utf8>> = sign ->
+        Font.symbol(c) || sign
+      end)
+
+  defp symbols(node), do: node
 
   defp on?(nil), do: false
   defp on?(prop), do: attr(prop, "w:val") not in ~w(0 false none)

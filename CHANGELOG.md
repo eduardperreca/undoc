@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.14.2
 
+- Letters of the font Symbol are the right ones in Word and RTF files. "15 μg" could come
+  out as "15 mg" from RTF, and as "15 g" from Word.
 - Fewer drawings and equations of PDF files come out as tables: not when their labels
   mix in one line, or when a square bracket opens in one cell and closes in another.
 
