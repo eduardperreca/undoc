@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fewer drawings and equations of PDF files come out as tables: not when their labels
+  mix in one line, or when a square bracket opens in one cell and closes in another.
+
 ## 0.14.1
 
 Fixes for what a review of the last versions found.

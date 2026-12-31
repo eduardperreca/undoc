@@ -925,6 +925,38 @@ defmodule UndocTest do
       assert "Some figure\n\n" <> _ = Undoc.convert!(pdf_page(content))
     end
 
+    test "labels of a drawing that mix in one line are not a table" do
+      columns = [50, 200, 350]
+
+      place = fn y, texts ->
+        for {x, t} <- Enum.zip(columns, texts), into: "", do: text(x, y, t)
+      end
+
+      figures =
+        place.(710, ["First", "Second", "Third"]) <>
+          place.(690, ["3x3x192", "1x1x128", "7x7x64"]) <>
+          place.(670, ["1x1x256", "3x3x512", "1x1x512"])
+
+      assert Undoc.convert!(pdf_page(figures)) =~ "|"
+      mixed = figures <> place.(687, ["2x2-s-2", "3x3-s-2", "2x2-s-1"])
+      refute Undoc.convert!(pdf_page(mixed)) =~ "|"
+
+      # A figure can have a small one above another beside it.
+      marks =
+        for x <- columns, dy <- [4, -2], into: "" do
+          "BT /F1 6 Tf #{x + 40} #{690 + dy} Td (0.12) Tj ET\n"
+        end
+
+      assert Undoc.convert!(pdf_page(figures <> marks)) =~ "|"
+    end
+
+    test "a formula with a square bracket in two cells is not a table" do
+      content =
+        rows([["total", "sum 1.5", "[", "]"], ["rate", "1.25", "2.5", "3.5"]], [50, 150, 250, 350])
+
+      refute Undoc.convert!(pdf_page(content)) =~ "|"
+    end
+
     test "the parts of a formula are not a table" do
       content =
         for {row, y} <- [{~w(a b x), 700}, {~w(c d y), 686}, {~w(e f z), 672}],
