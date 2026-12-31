@@ -116,6 +116,53 @@ defmodule Undoc.RtfTest do
     assert rtf(info <> "Text") == "Text"
   end
 
+  test "metadata with formats, symbols, and the same text for old programs" do
+    title = fn info ->
+      Undoc.metadata("{\\rtf1{\\info#{info}}x}") |> elem(1) |> Map.get(:title)
+    end
+
+    assert title.("{\\title\\f0 Report}") == "Report"
+    assert title.("{\\title{\\ltrch\\fcs0 Ada\\rquote s}}") == "Ada’s"
+    both = "{\\upr{\\title ??}{\\*\\ud\\uc0{\\title \\u1055\\u1088}}}"
+    assert title.(both) == "Пр"
+    assert rtf("a {\\upr{??}{\\*\\ud\\uc0{\\u1055\\u1088}}} b") == "a Пр b"
+  end
+
+  test "old lists start again, or go on" do
+    pn = "\\pard{\\*\\pn\\pnlvlbody\\pndec}"
+    assert rtf("#{pn}a\\par b\\par\\pard Text\\par#{pn}c\\par") == "1. a\n2. b\n\nText\n\n1. c"
+
+    # Word 95 says it all again for each paragraph.
+    item = fn n, text ->
+      "\\pard{\\pntext\\f0 #{n}.\\tab}{\\*\\pn\\pnlvlbody\\pndec}#{text}\\par"
+    end
+
+    assert rtf("#{item.(1, "a")}#{item.(2, "b")}\\pard Text\\par#{item.(3, "c")}") ==
+             "1. a\n2. b\n\nText\n\n3. c"
+
+    assert rtf("\\pard{\\*\\pn\\pnlvlblt}a{\\footnote\\pard Note}\\par b\\par") ==
+             "* a[^1]\n* b\n\n[^1]: Note"
+  end
+
+  test "a file that ends in a row, and a box after a table" do
+    row = "\\trowd\\cellx1000\\cellx2000\\pard\\intbl "
+    assert Undoc.convert!("{\\rtf1 #{row}First\\par Second") =~ "First Second"
+    assert Undoc.convert!("{\\rtf1 #{row}a\\cell b") == "| a | b |\n| --- | --- |"
+
+    box = "{\\shp{\\*\\shpinst{\\shptxt Box\\par}}}"
+    table = "| a | b |\n| --- | --- |\n| c | d |"
+    rows = "#{row}a\\cell b\\cell\\row#{row}c\\cell d\\cell\\row"
+    assert rtf("#{rows}\\pard Text#{box}\\par") == table <> "\n\nBox\n\nText"
+    # In the first cell of a row.
+    assert rtf("#{row}a\\cell b\\cell\\row#{row}#{box}\\cell d\\cell\\row") ==
+             String.replace(table, "c", "Box")
+  end
+
+  test "the place in the page of a link" do
+    field = ~S({\field{\*\fldinst HYPERLINK "https://a.org/doc" \\l "setup"}{\fldrslt Setup}})
+    assert rtf(field) == "[Setup](https://a.org/doc#setup)"
+  end
+
   @tag timeout: 20_000
   test "damaged files, and small ones that ask for a lot" do
     assert Undoc.convert!("{\\rtf1 a{\\b b{\\footnote c") == "a**b**[^1]\n\n[^1]: c"

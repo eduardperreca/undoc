@@ -4,7 +4,7 @@ defmodule Undoc.Pdf.Link do
   # address: the text that lies in one is the text of the link.
 
   alias Undoc.{Budget, Html}
-  alias Undoc.Pdf.Table
+  alias Undoc.Pdf.{Bidi, Table}
 
   # Every run is compared with every area.
   # ponytail: the links after these have only their text. Sort the areas by height if a
@@ -146,31 +146,80 @@ defmodule Undoc.Pdf.Link do
         tables
 
       linked ->
-        others = for %{link: link, at: at} when link != nil <- others, into: MapSet.new(), do: at
-        linked = Enum.reject(linked, &(&1.at in others))
-        Enum.map(tables, &table(&1, linked))
+        others = MapSet.new(others, & &1.at)
+        Enum.map(tables, &table(&1, linked, all, others))
     end
   end
 
-  defp table(table, linked),
-    do: %{table | text: linked |> Enum.filter(&inside?(&1, table)) |> within(table.text)}
-
-  # Text made from `runs`, with their links.
-  defp within(runs, text) do
-    runs
-    |> Enum.chunk_while([], &phrase/2, &{:cont, &1, []})
-    |> Enum.filter(&match?([%{link: link} | _] when link != nil, &1))
-    |> Enum.take(@max_areas)
-    |> Enum.reduce([text], fn [%{link: url} | _] = runs, parts ->
-      label = runs |> Enum.sort_by(& &1.x) |> Table.line_text() |> String.replace("|", "\\|")
-
-      # A comma or a bracket next to the words is no link.
-      if label =~ ~r/[\p{L}\p{N}]/u,
-        do: put(parts, whole(label), link(label, url)),
-        else: parts
-    end)
-    |> Enum.map_join(fn part -> if is_tuple(part), do: elem(part, 0), else: part end)
+  defp table(table, linked, all, others) do
+    if Enum.any?(linked, &inside?(&1, table)) do
+      runs = Enum.filter(all, &(inside?(&1, table) and &1.at not in others))
+      %{table | text: within(runs, table.text)}
+    else
+      table
+    end
   end
+
+  # Text made from `runs`, with their links. The same words can be there without a link,
+  # or with another: from the end, the place of a link is the same among the runs. From
+  # the start it may not be, as one title can be over several columns.
+  # ponytail: takes the lines of a row one by one, so words that are twice in a row, in
+  # cells of several lines, can change places. Mark the runs before the cells are made if
+  # real files have that.
+  defp within(runs, text) do
+    phrases =
+      runs
+      |> Enum.chunk_while([], &phrase/2, &{:cont, &1, []})
+      |> Enum.reject(&(&1 == []))
+      |> Enum.map(fn [%{link: link, y: y, size: size} | _] = runs ->
+        label = runs |> Enum.sort_by(& &1.x) |> Table.line_text() |> String.replace("|", "\\|")
+        %{link: link, label: label, x: hd(runs).x, y: y, size: size}
+      end)
+      |> Enum.sort(before(Bidi.mostly_rtl?(text)))
+
+    {all, _} =
+      Enum.map_reduce(phrases, 0, fn phrase, at ->
+        {Map.put(phrase, :at, at), at + byte_size(phrase.label) + 1}
+      end)
+
+    words = Enum.map_join(phrases, "\n", & &1.label)
+
+    all
+    # A comma or a bracket next to the words is no link.
+    |> Enum.filter(&(&1.link != nil and &1.label =~ ~r/[\p{L}\p{N}]/u))
+    |> Enum.take(@max_areas)
+    |> Enum.flat_map(fn %{label: label, link: url, at: at} ->
+      whole = whole(label)
+      after_it = whole |> Regex.scan(words, return: :index, offset: at) |> length()
+      places = Regex.scan(whole, text, return: :index)
+
+      case Enum.at(places, -after_it) || List.first(places) do
+        [{from, size}] -> [{from, size, link(label, url)}]
+        nil -> []
+      end
+    end)
+    |> Enum.sort()
+    |> insert(text, 0)
+    |> IO.iodata_to_binary()
+  end
+
+  defp before(rtl?) do
+    fn a, b ->
+      cond do
+        abs(a.y - b.y) > max(a.size, b.size) * 0.5 -> a.y > b.y
+        rtl? -> a.x >= b.x
+        true -> a.x <= b.x
+      end
+    end
+  end
+
+  # Of two links in one place, the first one stays.
+  defp insert([{from, _, _} | rest], text, at) when from < at, do: insert(rest, text, at)
+
+  defp insert([{from, size, link} | rest], text, at),
+    do: [binary_part(text, at, from - at), link | insert(rest, text, from + size)]
+
+  defp insert([], text, at), do: [binary_part(text, at, byte_size(text) - at)]
 
   defp whole(label), do: ~r/(?<![\p{L}\p{N}])#{Regex.escape(label)}(?![\p{L}\p{N}])/u
 
@@ -190,15 +239,4 @@ defmodule Undoc.Pdf.Link do
 
     if near?, do: {:cont, [run | runs]}, else: {:cont, runs, [run]}
   end
-
-  # What is a link already is in a tuple, not to be looked at again.
-  defp put([text | rest], label, link) when is_binary(text) do
-    case Regex.split(label, text, parts: 2) do
-      [before, later] -> [before, {link}, later | rest]
-      _ -> [text | put(rest, label, link)]
-    end
-  end
-
-  defp put([done | rest], label, link), do: [done | put(rest, label, link)]
-  defp put([], _label, _link), do: []
 end

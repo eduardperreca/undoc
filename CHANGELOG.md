@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.14.1
+
+Fixes for what a review of the last versions found.
+
+PDF:
+
+- In a table, a link goes to its own cell when other cells have the same words.
+- The links of encrypted files are kept.
+- The title of a page with little text is a title again, as in 0.12.
+- `:max_size` counts a font once, also when several pages read it at the same time.
+- Files are read on OTP 25 again, not only on 26 and later.
+
+RTF:
+
+- A title or an author with a format in it (`\f0`) no longer makes the file fail. Their
+  quotes and dashes are kept, and so is text that is there in Unicode too (`\upr`).
+- Lists of old programs, such as WordPad, start again at 1, and a note in one of their
+  items doesn't end them.
+- Nothing is lost from a file that was cut in a table.
+- A text box after a table no longer comes before it.
+- Links keep the place in the page (`#setup`).
+
 ## 0.14.0
 
 - RTF files are read: headings, formats, nested lists, tables, links, footnotes and

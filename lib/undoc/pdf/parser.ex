@@ -52,14 +52,15 @@ defmodule Undoc.Pdf.Parser do
   defp decrypt({:stream, dict, data}, key, number, generation) when key != nil,
     do: {:stream, dict, fn -> Crypt.decrypt(data, key, number, generation) end}
 
-  # The strings of a dictionary, such as the title. No text comes from those that are
-  # deeper.
-  defp decrypt(%{} = dict, key, number, generation) when key != nil do
-    Map.new(dict, fn
-      {name, {:string, data}} -> {name, {:string, Crypt.decrypt(data, key, number, generation)}}
-      other -> other
-    end)
-  end
+  # Such as the title of the file, and the address of a link.
+  defp decrypt({:string, data}, key, number, generation) when key != nil,
+    do: {:string, Crypt.decrypt(data, key, number, generation)}
+
+  defp decrypt(%{} = dict, key, number, generation) when key != nil,
+    do: Map.new(dict, fn {name, value} -> {name, decrypt(value, key, number, generation)} end)
+
+  defp decrypt([_ | _] = list, key, number, generation) when key != nil,
+    do: Enum.map(list, &decrypt(&1, key, number, generation))
 
   defp decrypt(object, _key, _number, _generation), do: object
 
@@ -73,7 +74,13 @@ defmodule Undoc.Pdf.Parser do
   def resolve(value, _objects, _depth), do: value
 
   defp find(number, %{} = objects), do: objects[number]
-  defp find(number, table), do: :ets.lookup_element(table, number, 2, nil)
+
+  defp find(number, table) do
+    case :ets.lookup(table, number) do
+      [{_, object}] -> object
+      [] -> nil
+    end
+  end
 
   defp trailers(binary) do
     {found, _end} =

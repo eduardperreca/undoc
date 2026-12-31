@@ -308,15 +308,20 @@ defmodule Undoc.Pdf do
   defp op(_op, _args, state, _context), do: state
 
   # Parsed by the first page that needs it. A few bytes can fill one with 65,536
-  # characters, so they count, once if two pages get here together.
+  # characters, so they count. If two pages get here together, both parse it and it
+  # counts once: hence the budget of its own.
   defp font(ref, %{table: table} = context) do
     with [] <- :ets.lookup(table, {:font, ref}),
          %{} = dict <- context.get.(ref) do
-      font = Font.load(dict, context.get, context.decode)
-      size = 16 * (map_size(font.chars) + map_size(font.widths))
+      left = Budget.left(context.budget)
+      budget = Budget.new(left)
+      font = Font.load(dict, context.get, &Parser.decode(&1, budget, context.get))
 
-      if :ets.insert_new(table, {{:font, ref}, font}),
-        do: Budget.spend(context.budget, :made, size)
+      if :ets.insert_new(table, {{:font, ref}, font}) do
+        Budget.spend(context.budget, :read, left - Budget.left(budget))
+        size = 16 * (map_size(font.chars) + map_size(font.widths))
+        Budget.spend(context.budget, :made, size)
+      end
 
       font
     else
@@ -738,10 +743,14 @@ defmodule Undoc.Pdf do
   end
 
   # Of two sizes with nearly as much text, as the lines of a report and its figures can
-  # have, the larger one is no title.
+  # have, the larger one is no title. In a notice of a few lines it can be, and so it
+  # can when it is much larger.
+  @min_body 200
+
   defp body_size(sizes) do
-    most = sizes |> Map.values() |> Enum.max()
-    Enum.max(for {size, n} <- sizes, n >= most * 0.8, do: size)
+    common = most_common(sizes)
+    least = max(sizes[common] * 0.8, @min_body)
+    Enum.max([common | for({size, n} <- sizes, n >= least, size <= common * 1.3, do: size)])
   end
 
   defp most_common(sizes), do: sizes |> Enum.max_by(fn {size, n} -> {n, size} end) |> elem(0)

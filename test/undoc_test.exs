@@ -663,12 +663,20 @@ defmodule UndocTest do
 
     test "of two sizes with as much text, the larger one is no title" do
       small =
-        for y <- [700, 688, 676], do: "BT /F1 8 Tf 50 #{y} Td (Net sales of the year) Tj ET\n"
+        for y <- 780..625//-12, do: "BT /F1 8 Tf 50 #{y} Td (Net sales of the year) Tj ET\n"
 
       large =
-        for y <- [600, 550, 500], do: "BT /F1 9.5 Tf 50 #{y} Td (Net sales of a year) Tj ET\n"
+        for y <- 600..60//-40, do: "BT /F1 9.5 Tf 50 #{y} Td (Net sales of a year) Tj ET\n"
 
       refute Undoc.convert!(pdf_page(Enum.join(small ++ large))) =~ "#"
+    end
+
+    test "a page with little text has a title" do
+      content =
+        "BT /F1 24 Tf 50 700 Td (The office is closed) Tj ET\n" <>
+          text(50, 650, "Until the second of May")
+
+      assert "# The office is closed\n\n" <> _ = Undoc.convert!(pdf_page(content))
     end
 
     test "a page on its side has titles" do

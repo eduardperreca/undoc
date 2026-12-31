@@ -85,6 +85,28 @@ defmodule Undoc.PdfLinkTest do
                "| Two | [here](https://a.org/2) |\n| Three | there |"
   end
 
+  test "in a table, the words of a link can be in other cells too" do
+    row = fn y, texts -> for {x, t} <- Enum.zip([100, 200, 300], texts), do: {x, y, t} end
+
+    text =
+      row.(700, ["Report", "Site", "Pages"]) ++
+        row.(686, ["First", "here", "12.5"]) ++
+        row.(672, ["Report", "here", "17.5"]) ++ row.(658, ["Last", "here", "19.5"])
+
+    assert page(text, [
+             {"https://a.org/2", "/Rect [199 670 221 682]"},
+             {"https://a.org/r", "/Rect [99 670 131 682]"}
+           ]) ==
+             "| Report | Site | Pages |\n| --- | --- | --- |\n| First | here | 12.5 |\n" <>
+               "| [Report](https://a.org/r) | [here](https://a.org/2) | 17.5 |\n" <>
+               "| Last | here | 19.5 |"
+  end
+
+  test "an encrypted file" do
+    assert Undoc.convert_file!("test/fixtures/encrypted_link.pdf") ==
+             "Read the [guide](https://a.org) first."
+  end
+
   test "damaged areas, and too many" do
     odd = [
       "",
