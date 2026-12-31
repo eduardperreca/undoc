@@ -66,7 +66,7 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 
 ## 0.15: old Word files
 
-- [ ] Drawings and equations taken for tables ([#22](https://github.com/eduardperreca/undoc/issues/22))
+- [x] Drawings and equations taken for tables ([#22](https://github.com/eduardperreca/undoc/issues/22))
 - [ ] Word 97 (`.doc`) ([#20](https://github.com/eduardperreca/undoc/issues/20))
 
 ## Later

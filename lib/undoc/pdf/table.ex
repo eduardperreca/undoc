@@ -282,15 +282,34 @@ defmodule Undoc.Pdf.Table do
   defp formula?([_, _] = rows) do
     rows
     |> List.flatten()
-    |> Enum.any?(&(length(String.split(&1, "(")) != length(String.split(&1, ")"))))
+    |> Enum.any?(fn cell ->
+      Enum.any?([{"(", ")"}, {"[", "]"}], fn {open, close} ->
+        length(String.split(cell, open)) != length(String.split(cell, close))
+      end)
+    end)
   end
 
   defp formula?(_rows), do: false
+
+  defp drawing?(rows, cells), do: repeated?(rows) or Enum.count(cells, &mixed?/1) >= 2
 
   # The parts of a drawing have the same labels: "Hash", "Hash", "Hash".
   defp repeated?(rows) do
     same = Enum.count(rows, &match?({[_, _ | _], [_]}, {filled(&1), Enum.uniq(filled(&1))}))
     same * 2 > length(rows)
+  end
+
+  # The labels of a drawing are a little above and below each other, and so close that
+  # they mix in one line. Marks are smaller: a figure can have one above another.
+  defp mixed?(%{runs: runs}) do
+    size = runs |> Enum.map(& &1.size) |> Enum.max()
+
+    runs
+    |> Enum.filter(&(&1.size > size * 0.85))
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.any?(fn [a, b] ->
+      abs(a.y - b.y) > size * 0.1 and b.x < a.x + a.width - size * 0.3
+    end)
   end
 
   defp filled(row), do: Enum.reject(row, &(&1 == ""))
@@ -770,7 +789,7 @@ defmodule Undoc.Pdf.Table do
 
     with true <- table?,
          rows = aligned_rows(lines, columns),
-         true <- telling?(rows, false) and not formula?(rows) and not repeated?(rows) do
+         true <- telling?(rows, false) and not formula?(rows) and not drawing?(rows, cells) do
       {columns, rows}
     else
       _ -> nil
