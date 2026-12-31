@@ -7,6 +7,7 @@ defmodule Undoc.Rtf do
   # notes and text boxes have one of their own.
 
   alias Undoc.{Charset, Docx, Html}
+  alias Undoc.Pdf.Font
 
   @plain %{bold: false, italic: false, strike: false, raised: false, hidden: false}
   @paragraph %{style: nil, outline: nil, list: nil, level: 0, table?: false}
@@ -105,6 +106,8 @@ defmodule Undoc.Rtf do
       skip: 0,
       charset: opts[:charset] || "windows1252",
       fonts: %{},
+      # The fonts that have "μ" in the place of "m".
+      symbols: %{},
       font: nil,
       default_font: nil,
       styles: %{},
@@ -266,14 +269,19 @@ defmodule Undoc.Rtf do
   defp flush(_g, %{pending: {:bytes, ""}} = s), do: s
 
   defp flush(g, s) do
+    font = g.font || s.default_font
+
     text =
       case s.pending do
+        {:bytes, bytes} when is_map_key(s.symbols, font) -> symbols(bytes)
         {:units, units} -> Charset.unicode(units, {:utf16, :big})
-        {:bytes, bytes} -> Charset.decode(bytes, s.fonts[g.font || s.default_font] || s.charset)
+        {:bytes, bytes} -> Charset.decode(bytes, s.fonts[font] || s.charset)
       end
 
     put(text, g, %{s | pending: {:bytes, ""}})
   end
+
+  defp symbols(bytes), do: for(<<c <- bytes>>, into: "", do: Font.symbol(c) || <<c::utf8>>)
 
   defp put(text, %{dest: :body} = g, s), do: run(text, g, s)
   defp put(text, %{dest: :label}, s), do: %{s | label: s.label <> text}
@@ -281,6 +289,8 @@ defmodule Undoc.Rtf do
 
   defp put(text, %{dest: {:info, key}}, s) when key in ~w(title author),
     do: %{s | info: Map.update(s.info, key, text, &(&1 <> text))}
+
+  defp put("Symbol" <> _, %{dest: :fonts}, s), do: put_in(s.symbols[s.font], true)
 
   defp put(text, %{dest: :styles} = g, s) do
     {name, _} = Map.get(s.styles, g.paragraph.style, {"", nil})
@@ -301,7 +311,7 @@ defmodule Undoc.Rtf do
   # characters at U+F000 and on.
   defp word("u", n, g, s) when is_integer(n) do
     unit = Integer.mod(n, 65_536)
-    {g, unit(if(unit in 0xF020..0xF0FF, do: unit - 0xF000, else: unit), g, s)}
+    {g, unit(if(unit in 0xF020..0xF0FF, do: sign(unit, g, s), else: unit), g, s)}
   end
 
   # The same text twice: for old programs, and then in Unicode in a group of its own.
@@ -333,6 +343,15 @@ defmodule Undoc.Rtf do
 
       _ ->
         {g, s}
+    end
+  end
+
+  defp sign(unit, g, s) do
+    with true <- is_map_key(s.symbols, g.font || s.default_font),
+         <<sign::utf8>> <- Font.symbol(unit) do
+      sign
+    else
+      _ -> unit - 0xF000
     end
   end
 

@@ -338,6 +338,11 @@ defmodule Undoc.Pdf.Font do
     end
   end
 
+  # What a code draws in the font Symbol, where "m" is "μ", or nil. Word uses it too, and
+  # adds 0xF000 to the code.
+  def symbol(code) when code in 0xF020..0xF0FF, do: @symbol[code - 0xF000]
+  def symbol(code), do: @symbol[code]
+
   defp type3_scale(dict, get) do
     case get.(dict["FontMatrix"]) do
       [a | _] when is_number(a) -> a * 1000

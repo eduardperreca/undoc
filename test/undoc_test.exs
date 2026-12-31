@@ -169,6 +169,16 @@ defmodule UndocTest do
       assert Undoc.convert!(docx(body)) == "**one phrase** plain added"
     end
 
+    test "the font Symbol has Greek letters in the place of others" do
+      sign = &~s(<w:r><w:sym w:font="#{&1}" w:char="#{&2}"/></w:r>)
+      old = ~s(<w:r><w:rPr><w:rFonts w:ascii="Symbol"/></w:rPr><w:t>\uF06D</w:t></w:r>)
+
+      body =
+        "<w:p>#{sign.("Symbol", "F06D")}#{old}#{sign.("Symbol", "x")}#{sign.("Wingdings", "F06D")}</w:p>"
+
+      assert Undoc.convert!(docx(body)) == "μμ"
+    end
+
     test "a picture in a text box comes once, and so does a text box in another" do
       rels =
         ~s(<Relationships><Relationship Id="r1" Type="a/image" Target="media/a.png"/></Relationships>)
