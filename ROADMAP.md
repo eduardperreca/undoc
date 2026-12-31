@@ -59,14 +59,14 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 - [x] Close columns of numbers, and tables on their side
 - [x] Pages of a PDF read at the same time
 
-## 0.14: nothing lost without a word
+## 0.14: nothing lost without a word (done)
 
 - [x] RTF files, which came out as raw codes ([#19](https://github.com/eduardperreca/undoc/issues/19))
 - [x] The links of PDF files ([#21](https://github.com/eduardperreca/undoc/issues/21))
-- [ ] Drawings and equations taken for tables ([#22](https://github.com/eduardperreca/undoc/issues/22))
 
 ## 0.15: old Word files
 
+- [ ] Drawings and equations taken for tables ([#22](https://github.com/eduardperreca/undoc/issues/22))
 - [ ] Word 97 (`.doc`) ([#20](https://github.com/eduardperreca/undoc/issues/20))
 
 ## Later

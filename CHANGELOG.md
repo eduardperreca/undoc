@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 - RTF files are read: headings, formats, nested lists, tables, links, footnotes and
   text boxes, in any charset, and their title, author and dates. They used to come out
