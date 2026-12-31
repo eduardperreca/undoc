@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- RTF files are read: headings, formats, nested lists, tables, links, footnotes and
+  text boxes, in any charset, and their title, author and dates. They used to come out
+  as raw RTF codes, with no error. Pictures are left out.
+
 ## 0.13.0
 
 - PDFs with many pages are read in about half the time on a computer with 8 cores: the

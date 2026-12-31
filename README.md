@@ -3,7 +3,7 @@
 [![CI](https://github.com/eduardperreca/undoc/actions/workflows/ci.yml/badge.svg)](https://github.com/eduardperreca/undoc/actions/workflows/ci.yml)
 [![Hex.pm](https://img.shields.io/hexpm/v/undoc.svg)](https://hex.pm/packages/undoc)
 
-Turn PDF, Word, PowerPoint, Excel, OpenDocument, email, EPUB and HTML files into
+Turn PDF, Word, PowerPoint, Excel, OpenDocument, RTF, email, EPUB and HTML files into
 Markdown that an LLM can read. A port of Microsoft's
 [MarkItDown](https://github.com/microsoft/markitdown) in pure Elixir: no
 Python, no NIFs, no external programs.
@@ -131,6 +131,7 @@ ask_sync(pid, "When does contract.pdf expire?",
 | PPTX | Titles, text, tables, chart data and speaker notes, slide by slide |
 | XLSX, XLS | One table per sheet, with dates as dates |
 | ODT, ODS, ODP | The same as Word, Excel and PowerPoint |
+| RTF | Headings, nested lists, tables, links and footnotes |
 | EML, MSG | The headers, the text, and the attachments it can read |
 | EPUB | Metadata and chapters |
 | HTML | Everything Markdown can express, `rowspan` and `colspan` included |

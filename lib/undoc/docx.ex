@@ -211,16 +211,16 @@ defmodule Undoc.Docx do
   # Word has no list element, only paragraphs with a level. Runs of them are
   # nested here. Numbering carries on after an interruption, as it does in Word:
   # `counts` is %{level => %{id => the last number}}.
-  defp lists(nodes, counts \\ %{})
+  def lists(nodes, counts \\ %{})
 
-  defp lists([{:item, _, _, _, _} | _] = nodes, counts) do
+  def lists([{:item, _, _, _, _} | _] = nodes, counts) do
     {items, rest} = Enum.split_while(nodes, &match?({:item, _, _, _, _}, &1))
     {lists, counts} = nest(items, counts, [])
     lists ++ lists(rest, counts)
   end
 
-  defp lists([node | rest], counts), do: [node | lists(rest, counts)]
-  defp lists([], _counts), do: []
+  def lists([node | rest], counts), do: [node | lists(rest, counts)]
+  def lists([], _counts), do: []
 
   defp nest([], counts, acc), do: {Enum.reverse(acc), counts}
 

@@ -13,7 +13,7 @@ defmodule Undoc.MixProject do
       escript: [main_module: Undoc.CLI],
       dialyzer: [plt_local_path: "plts", plt_core_path: "plts"],
       description:
-        "Convert PDF, Word, PowerPoint, Excel, OpenDocument, email, EPUB, HTML and more to Markdown. " <>
+        "Convert PDF, Word, PowerPoint, Excel, OpenDocument, RTF, email, EPUB, HTML and more to Markdown. " <>
           "A pure Elixir port of Microsoft's MarkItDown: no Python, no NIFs.",
       package: [
         licenses: ["MIT"],

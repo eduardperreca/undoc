@@ -2,7 +2,7 @@ defmodule Undoc do
   @moduledoc """
   Converts documents to Markdown, for LLM prompts, RAG pipelines and search.
 
-  It reads PDF, Word, PowerPoint, Excel, OpenDocument, email, EPUB, HTML and more,
+  It reads PDF, Word, PowerPoint, Excel, OpenDocument, RTF, email, EPUB, HTML and more,
   and keeps headings, lists and tables. Everything runs in the BEAM: there is no Python, no NIF and
   no external program.
 
@@ -46,7 +46,7 @@ defmodule Undoc do
   """
 
   alias Undoc.{Budget, Charset, Chunks, Csv, Docx, Eml, Epub, Feed, Html, Images, Msg}
-  alias Undoc.{Metadata, Notebook, Odf, Ole, Package, Pdf, Pptx, Text, Xls}
+  alias Undoc.{Metadata, Notebook, Odf, Ole, Package, Pdf, Pptx, Rtf, Text, Xls}
   alias Undoc.{Xlsx, Zip}
 
   @typedoc """
@@ -65,6 +65,7 @@ defmodule Undoc do
           | :odp
           | :eml
           | :msg
+          | :rtf
           | :epub
           | :html
           | :feed
@@ -113,6 +114,7 @@ defmodule Undoc do
     pptx: Pptx,
     xlsx: Xlsx,
     xls: Xls,
+    rtf: Rtf,
     odt: Odf,
     ods: Odf,
     odp: Odf,
@@ -233,8 +235,8 @@ defmodule Undoc do
       Undoc.metadata(binary)
       #=> {:ok, %{title: "Report", author: "Ada", created_at: ~U[2024-01-31 09:30:00Z], modified_at: nil}}
 
-  What the file doesn't say is `nil`. PDF, Office, OpenDocument, EPUB, HTML and mail
-  can have it, and the other formats give only `nil`. The title and the author of a
+  What the file doesn't say is `nil`. PDF, Office, OpenDocument, RTF, EPUB, HTML and
+  mail can have it, and the other formats give only `nil`. The title and the author of a
   mail are its subject and who sent it.
 
   Many programs fill these in on their own, so they can be wrong: a title may be the
@@ -360,6 +362,7 @@ defmodule Undoc do
   end
 
   defp detect("%PDF-" <> _, _name, _opts), do: :pdf
+  defp detect("{\\rtf" <> _, _name, _opts), do: :rtf
 
   defp detect(<<"PK", c, _::binary>> = binary, _name, opts) when c < 9 do
     zip = Zip.open(binary, opts[:budget])
