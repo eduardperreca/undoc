@@ -14,10 +14,10 @@ defmodule Undoc.Rtf do
 
   # Groups with nothing to read. So are those that start with `\*`, unless known here.
   @skip ~w(colortbl pict header headerl headerr headerf footer footerl footerr footerf listtext
-           pntext pntxta pntxtb xe tc tcn filetbl revtbl nonshppict nonesttables shprslt sp
+           pntxta pntxtb xe tc tcn filetbl revtbl nonshppict nonesttables shprslt sp
            leveltext levelnumbers listname ftnsep ftnsepc ftncn aftnsep aftnsepc aftncn
            template private)
-  @starred ~w(fldinst shpinst listtable listoverridetable pn)
+  @starred ~w(fldinst shpinst listtable listoverridetable pn ud)
 
   @symbols %{
     "tab" => " ",
@@ -112,7 +112,10 @@ defmodule Undoc.Rtf do
       levels: [],
       list: nil,
       overrides: %{},
+      # Its kind, its number among such lists, and what stands before the item.
       old_list: nil,
+      old_count: 0,
+      label: "",
       edges: [],
       left: 0,
       merged?: false,
@@ -121,10 +124,7 @@ defmodule Undoc.Rtf do
     }
 
     {g, s} = read(binary, g, [], s)
-    s = flush(g, s)
-    s = end_paragraph(%{g | paragraph: @paragraph}, s)
-    s = if s.doc.cells == [], do: s, else: end_row(s)
-    %{s | doc: end_table(s.doc)}
+    finish(g, flush(g, s))
   end
 
   defp read("", g, [], s), do: {g, s}
@@ -276,6 +276,7 @@ defmodule Undoc.Rtf do
   end
 
   defp put(text, %{dest: :body} = g, s), do: run(text, g, s)
+  defp put(text, %{dest: :label}, s), do: %{s | label: s.label <> text}
   defp put(text, %{dest: :field}, s), do: %{s | field: s.field <> text}
 
   defp put(text, %{dest: {:info, key}}, s) when key in ~w(title author),
@@ -303,16 +304,35 @@ defmodule Undoc.Rtf do
     {g, unit(if(unit in 0xF020..0xF0FF, do: unit - 0xF000, else: unit), g, s)}
   end
 
+  # The same text twice: for old programs, and then in Unicode in a group of its own.
+  defp word("ud", _, %{dest: {:upr, dest}} = g, s), do: {%{g | dest: dest}, flush(g, s)}
+  defp word(_, _, %{dest: {:upr, _}} = g, s), do: {g, flush(g, s)}
+  defp word("upr", _, g, s), do: {%{g | dest: {:upr, g.dest}}, flush(g, s)}
+
+  defp word(name, _, %{dest: {:info, _}} = g, s) when is_map_key(@symbols, name),
+    do: {g, put(@symbols[name], g, flush(g, s))}
+
   defp word(name, n, g, s) do
     s = flush(g, s)
 
     case g.dest do
-      :body -> body(name, n, g, s)
-      dest when dest in [:fonts, :lists, :overrides, :old_list] -> {g, table(dest, name, n, s)}
-      :info -> {info_group(name, g), s}
-      {:info, key} when is_integer(n) -> {g, put_in(s, [:info, Access.key(key, %{}), name], n)}
-      :styles -> {paragraph(name, n, g), s}
-      _ -> {g, s}
+      :body ->
+        body(name, n, g, s)
+
+      dest when dest in [:fonts, :lists, :overrides, :old_list] ->
+        {g, table(dest, name, n, s)}
+
+      :info ->
+        {info_group(name, g), s}
+
+      {:info, key} when key in ~w(creatim revtim) and is_integer(n) ->
+        {g, put_in(s, [:info, Access.key(key, %{}), name], n)}
+
+      :styles ->
+        {paragraph(name, n, g), s}
+
+      _ ->
+        {g, s}
     end
   end
 
@@ -379,13 +399,14 @@ defmodule Undoc.Rtf do
   defp body("listoverridetable", _, g, s), do: {%{g | dest: :overrides}, s}
   defp body("info", _, g, s), do: {%{g | dest: :info}, s}
   defp body("pn", _, g, s), do: {%{g | dest: :old_list}, s}
+  defp body("pntext", _, g, s), do: {%{g | dest: :label}, %{s | label: ""}}
 
   defp body("fldinst", _, g, s), do: {%{g | dest: :field}, %{s | field: ""}}
 
   defp body("fldrslt", _, g, s) do
     case Regex.run(~r/\A\s*HYPERLINK\s+(?:"([^"]+)"|([^\s"\\]\S*))/i, s.field) do
       nil -> {g, s}
-      match -> {%{g | href: List.last(match)}, s}
+      match -> {%{g | href: List.last(match) <> anchor(s.field)}, s}
     end
   end
 
@@ -416,11 +437,7 @@ defmodule Undoc.Rtf do
   # no way to write one.
   defp body("nestcell", _, g, s), do: {g, end_paragraph(put_in(g.paragraph.table?, true), s)}
 
-  defp body("cell", _, g, s) do
-    %{doc: doc} = s = end_paragraph(put_in(g.paragraph.table?, true), s)
-    cell = doc.cell |> Enum.reverse() |> Docx.lists()
-    {g, %{s | doc: %{doc | cell: [], cells: [cell | doc.cells]}}}
-  end
+  defp body("cell", _, g, s), do: end_cell(g, s)
 
   # The edges of the cells stay until the next \trowd, also for rows without one.
   defp body("trowd", _, g, s), do: {g, %{s | edges: [], left: 0, merged?: false}}
@@ -438,6 +455,14 @@ defmodule Undoc.Rtf do
   defp body("pard", n, g, s), do: {paragraph("pard", n, g), %{s | old_list: nil}}
   defp body(name, n, g, s), do: {paragraph(name, n, g), s}
 
+  # The place in the page is apart from its address.
+  defp anchor(field) do
+    case Regex.run(~r/\s\\l\s+"([^"]+)"/i, field) do
+      [_, anchor] -> "#" <> anchor
+      nil -> ""
+    end
+  end
+
   defp paragraph("pard", _, g), do: %{g | paragraph: @paragraph}
   defp paragraph("s", n, g), do: put_in(g.paragraph.style, n)
   defp paragraph("outlinelevel", n, g), do: put_in(g.paragraph.outline, n)
@@ -449,24 +474,40 @@ defmodule Undoc.Rtf do
   ## Paragraphs, tables and what has text of its own
 
   defp open(closes, g, s) do
+    outer = {s.doc, s.old_list, s.label, g.paragraph.table?}
     g = %{g | closes: closes, text: @plain, paragraph: @paragraph, href: nil}
-    {g, %{s | doc: @empty, outer: [s.doc | s.outer]}}
+    {g, %{s | doc: @empty, old_list: nil, label: "", outer: [outer | s.outer]}}
   end
 
   defp close(%{closes: closes} = g, %{outer: [outer | rest]} = s) when closes != nil do
-    s = end_paragraph(%{g | paragraph: @paragraph}, s)
-    blocks = end_table(s.doc).blocks
-    s = %{s | doc: outer, outer: rest}
+    %{doc: %{blocks: blocks}} = s = finish(g, s)
+    {doc, old_list, label, table?} = outer
+    s = %{s | doc: doc, old_list: old_list, label: label, outer: rest}
 
     case closes do
-      {:note, n} -> %{s | notes: [{n, blocks} | s.notes]}
+      {:note, n} ->
+        %{s | notes: [{n, blocks} | s.notes]}
+
       # Before the paragraph that the box hangs on.
-      :box when outer.cells != [] or outer.cell != [] -> update_in(s.doc.cell, &(blocks ++ &1))
-      :box -> update_in(s.doc.blocks, &(blocks ++ &1))
+      :box when table? or doc.cells != [] or doc.cell != [] ->
+        update_in(s.doc.cell, &(blocks ++ &1))
+
+      :box ->
+        doc = end_table(doc)
+        %{s | doc: %{doc | blocks: blocks ++ doc.blocks}}
     end
   end
 
   defp close(_g, s), do: s
+
+  # The end of the document, or of a note or a box. A file that was cut can end in a row.
+  defp finish(g, %{doc: doc} = s) do
+    row? = doc.cell != [] or doc.cells != []
+    s = end_paragraph(%{g | paragraph: %{@paragraph | table?: row?}}, s)
+    s = if s.doc.cell == [], do: s, else: g |> end_cell(s) |> elem(1)
+    s = if row?, do: end_row(s), else: s
+    %{s | doc: end_table(s.doc)}
+  end
 
   defp end_paragraph(g, %{doc: doc} = s) do
     heading = heading(g.paragraph, s)
@@ -474,13 +515,14 @@ defmodule Undoc.Rtf do
     empty? = Enum.all?(doc.runs, fn {_, _, run} -> is_binary(run) and String.trim(run) == "" end)
     %{list: list, level: level} = g.paragraph
     doc = %{doc | runs: []}
+    s = if empty?, do: s, else: count_old(g, s)
 
     block =
       cond do
         empty? -> []
         heading != nil -> [{"h#{heading}", [], content}]
         list not in [nil, 0] -> [{:item, level, list, ordered?(s, list, level), content}]
-        s.old_list != nil -> [{:item, 0, :old, ordered?(s, nil, 0), content}]
+        s.old_list != nil -> [{:item, 0, {:old, s.old_count}, ordered?(s, nil, 0), content}]
         true -> [{"p", [], content}]
       end
 
@@ -490,7 +532,20 @@ defmodule Undoc.Rtf do
         # An empty line parts two tables.
         else: doc |> end_table() |> Map.update!(:blocks, &(block ++ &1))
 
-    %{s | doc: doc}
+    %{s | doc: doc, label: ""}
+  end
+
+  # Old lists have no names. One that comes after something else and has "1." before its
+  # first item is new, and with "3." it goes on.
+  defp count_old(_g, %{old_list: nil} = s), do: s
+
+  defp count_old(g, %{doc: doc} = s) do
+    before = if g.paragraph.table?, do: doc.cell, else: doc.blocks
+    goes_on? = match?([{:item, _, {:old, _}, _, _} | _], before)
+
+    if goes_on? or s.label =~ ~r/\A\W*[^1ai\W]/iu or s.label =~ ~r/\w{2}/u,
+      do: s,
+      else: %{s | old_count: s.old_count + 1}
   end
 
   # Files for old and new programs say it twice, and some only the old way.
@@ -533,6 +588,12 @@ defmodule Undoc.Rtf do
     nodes = if format.bold and heading == nil, do: [{"strong", [], nodes}], else: nodes
     nodes = if format.italic, do: [{"em", [], nodes}], else: nodes
     if format.strike, do: [{"s", [], nodes}], else: nodes
+  end
+
+  defp end_cell(g, s) do
+    %{doc: doc} = s = end_paragraph(put_in(g.paragraph.table?, true), s)
+    cell = doc.cell |> Enum.reverse() |> Docx.lists()
+    {g, %{s | doc: %{doc | cell: [], cells: [cell | doc.cells]}}}
   end
 
   defp end_row(%{doc: doc} = s) do
