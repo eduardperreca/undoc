@@ -48,6 +48,14 @@ defmodule Undoc.Pdf.Parser do
 
   defp integer(binary, {at, length}), do: binary |> binary_part(at, length) |> String.to_integer()
 
+  # Some files leave it as it is, for programs that look for it.
+  defp decrypt({:stream, %{"Type" => {:name, "Metadata"}} = dict, data}, key, number, generation)
+       when key != nil do
+    if :binary.match(data, "<rdf:RDF") == :nomatch,
+      do: {:stream, dict, fn -> Crypt.decrypt(data, key, number, generation) end},
+      else: {:stream, Map.delete(dict, "Filter"), data}
+  end
+
   # Later, when the stream is read: most are images, which nobody reads.
   defp decrypt({:stream, dict, data}, key, number, generation) when key != nil,
     do: {:stream, dict, fn -> Crypt.decrypt(data, key, number, generation) end}

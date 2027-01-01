@@ -45,6 +45,67 @@ defmodule Undoc.MetadataTest do
               }}
   end
 
+  defp pdf_xmp(xmp, info \\ "") do
+    "%PDF-2.0\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Metadata 3 0 R >>\nendobj\n" <>
+      "3 0 obj\n<< /Type /Metadata /Subtype /XML /Length #{byte_size(xmp)} >>\n" <>
+      "stream\n#{xmp}\nendstream\nendobj\n" <>
+      "4 0 obj\n<< #{info} >>\nendobj\ntrailer\n<< /Root 1 0 R /Info 4 0 R >>"
+  end
+
+  @xmp """
+  <?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?>
+  <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF>
+  <rdf:Description rdf:about="" xmp:ModifyDate="2024-02">
+    <dc:title><rdf:Alt>
+      <rdf:li xml:lang="it">Relazione</rdf:li><rdf:li xml:lang="x-default">Q&amp;A
+      report</rdf:li>
+    </rdf:Alt></dc:title>
+    <pdfx:title>Other</pdfx:title>
+  </rdf:Description>
+  <rdf:Description rdf:about="">
+    <dc:creator><rdf:Seq><rdf:li>Ada</rdf:li><rdf:li>Zoë</rdf:li></rdf:Seq></dc:creator>
+    <xmp:CreateDate>2024-01-31T09:30:15.25-05:00</xmp:CreateDate>
+  </rdf:Description>
+  </rdf:RDF></x:xmpmeta>
+  <?xpacket end="w"?>
+  """
+
+  test "PDF with XMP" do
+    only_xmp = %{
+      title: "Q&A report",
+      author: "Ada, Zoë",
+      created_at: ~U[2024-01-31 14:30:15Z],
+      modified_at: ~U[2024-02-01 00:00:00Z]
+    }
+
+    assert Undoc.metadata(pdf_xmp(@xmp)) == {:ok, only_xmp}
+
+    # /Info wins, where it says something.
+    info = "/Title (Report) /Author ( ) /CreationDate (soon)"
+    assert Undoc.metadata(pdf_xmp(@xmp, info)) == {:ok, %{only_xmp | title: "Report"}}
+
+    for broken <- [
+          "",
+          "<rdf:RDF><a>",
+          "<rdf:RDF></rdf:RDF<",
+          "<!DOCTYPE a [<!ENTITY b 'c'>]><rdf:RDF/>",
+          "<rdf:RDF/>"
+        ] do
+      assert Undoc.metadata(pdf_xmp(broken, "/Title (Report)")) ==
+               {:ok, %{@empty | title: "Report"}}
+    end
+  end
+
+  test "XMP left plain in an encrypted PDF" do
+    update =
+      "\n3 0 obj\n<< /Type /Catalog /Pages 1 0 R /Metadata 99 0 R >>\nendobj\n" <>
+        "99 0 obj\n<< /Type /Metadata /Length #{byte_size(@xmp)} >>\n" <>
+        "stream\n#{@xmp}\nendstream\nendobj\n"
+
+    assert {:ok, %{title: "Café menu", modified_at: ~U[2024-02-01 00:00:00Z]}} =
+             Undoc.metadata(File.read!("test/fixtures/encrypted_metadata.pdf") <> update)
+  end
+
   test "HTML and mail" do
     html = """
     <html><head><title> A

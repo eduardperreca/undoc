@@ -56,10 +56,16 @@ defmodule Undoc.Xml do
 
   defp markup("/" <> rest, [{name, attrs, nodes}, parent | stack], depth, opts) do
     {closed, rest} = name(rest, 0, rest)
-    if local(closed, opts) != name, do: malformed()
-    ">" <> rest = skip(rest)
-    stack = add([parent | stack], done({name, attrs, Enum.reverse(nodes)}, opts))
-    content(rest, stack, depth - 1, opts)
+    same? = local(closed, opts) == name
+
+    case skip(rest) do
+      ">" <> rest when same? ->
+        stack = add([parent | stack], done({name, attrs, Enum.reverse(nodes)}, opts))
+        content(rest, stack, depth - 1, opts)
+
+      _ ->
+        malformed()
+    end
   end
 
   defp markup("/" <> _, _stack, _depth, _opts), do: malformed()

@@ -104,7 +104,7 @@ defmodule Undoc.Pdf do
     end)
   end
 
-  defp root(objects, trailers, get) do
+  def root(objects, trailers, get) do
     from_trailer =
       for trailer <- Enum.reverse(trailers),
           %{"Pages" => _} = root <- [get.(trailer["Root"])],

@@ -4,7 +4,7 @@ defmodule Undoc.Metadata do
   # `{title, author, created, modified}`, as text or as a date.
 
   import Undoc.Xml, only: [attr: 2, children: 2, child: 2, text_of: 1]
-  alias Undoc.{Eml, Epub, Msg, Ole, Package, Rtf, Text, Zip}
+  alias Undoc.{Eml, Epub, Msg, Ole, Package, Pdf, Rtf, Text, Xml, Zip}
   alias Undoc.Pdf.Parser
 
   def read(format, binary, opts) do
@@ -18,8 +18,6 @@ defmodule Undoc.Metadata do
     }
   end
 
-  # ponytail: a few new files have only XMP, which is XML in a stream of the root.
-  # Read it when there is no /Info, if someone has one of them.
   defp fields(:pdf, binary, opts) do
     {objects, trailers} = Parser.objects(binary, opts[:budget], opts[:password])
     get = &Parser.resolve(&1, objects)
@@ -35,7 +33,15 @@ defmodule Undoc.Metadata do
         end
       end
 
-    {title, author, pdf_time(created), pdf_time(modified)}
+    info = [text(title), text(author), pdf_time(created), pdf_time(modified)]
+
+    # Newer files can have only XMP, and others have there what is missing.
+    if nil in info do
+      xmp = objects |> Pdf.root(trailers, get) |> xmp(opts[:budget], get)
+      info |> Enum.zip_with(xmp, &(&1 || &2)) |> List.to_tuple()
+    else
+      List.to_tuple(info)
+    end
   end
 
   defp fields(format, binary, opts) when format in [:docx, :pptx, :xlsx] do
@@ -108,6 +114,68 @@ defmodule Undoc.Metadata do
 
   # The others have no place for it.
   defp fields(_format, _binary, _opts), do: {nil, nil, nil, nil}
+
+  # XML in a stream of the root. What is wrong with it is not wrong with the file.
+  defp xmp(root, budget, get) do
+    case get.(root["Metadata"]) do
+      {:stream, _, _} = stream ->
+        xml = stream |> Parser.decode(budget, get) |> Xml.parse(prefixes: true)
+        about = for rdf <- rdf(xml), node <- children(rdf, "rdf:Description"), do: node
+        time = fn names -> about |> property(names) |> xmp_time() end
+
+        # The prefix was "xap" at first.
+        [
+          about |> items("dc:title") |> title(),
+          about |> items("dc:creator") |> Enum.map_join(", ", &text_of/1) |> text(),
+          time.(["xmp:CreateDate", "xap:CreateDate"]),
+          time.(["xmp:ModifyDate", "xap:ModifyDate"])
+        ]
+
+      _ ->
+        [nil, nil, nil, nil]
+    end
+  rescue
+    error in Undoc.Error ->
+      if match?({:malformed, _}, error.reason),
+        do: [nil, nil, nil, nil],
+        else: reraise(error, __STACKTRACE__)
+  end
+
+  defp rdf({"rdf:RDF", _, _} = rdf), do: [rdf]
+  defp rdf(xml), do: children(xml, "rdf:RDF")
+
+  # A property is an element, or an attribute for short.
+  defp property(about, names) do
+    Enum.find_value(about, fn node ->
+      Enum.find_value(names, &(attr(node, &1) || text(text_of(child(node, &1)))))
+    end)
+  end
+
+  # The values of a list, which has a type: rdf:Alt, rdf:Seq or rdf:Bag.
+  defp items(about, name) do
+    for node <- about,
+        {_, _, lists} <- children(node, name),
+        {_, _, _} = list <- lists,
+        item <- children(list, "rdf:li"),
+        text(text_of(item)) != nil,
+        do: item
+  end
+
+  # It can be there in many languages.
+  defp title(items) do
+    item = Enum.find(items, List.first(items), &(attr(&1, "xml:lang") == "x-default"))
+    text(text_of(item))
+  end
+
+  # "2024-01-31T09:30+01:00", where all that comes after the year can be missing: with no
+  # marks it is the time of a PDF.
+  defp xmp_time(nil), do: nil
+
+  defp xmp_time(text) do
+    [date | time] = text |> String.trim() |> String.split("T", parts: 2)
+    time = time |> Enum.join() |> String.replace(~r/:|\.\d+/, "")
+    pdf_time(String.replace(date, "-", "") <> time)
+  end
 
   defp dictionary(%{} = dict), do: dict
   defp dictionary(_), do: nil
