@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `Undoc.metadata/2` reads the XMP of PDF files too, for what is not in their `/Info`:
+  newer files can have their title, authors and dates only there.
+
 ## 0.15.0
 
 - Word files from 97 to 2003 (`.doc`) are read: headings, formats, nested lists, tables,

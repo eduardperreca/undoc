@@ -73,7 +73,7 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 
 - [ ] Tables in pages with three columns of text or more ([#6](https://github.com/eduardperreca/undoc/issues/6))
 - [ ] Scans in JBIG2, which needs a decoder ([#23](https://github.com/eduardperreca/undoc/issues/23))
-- [ ] Title and dates of PDF files that have only XMP ([#24](https://github.com/eduardperreca/undoc/issues/24))
+- [x] Title and dates of PDF files that have only XMP ([#24](https://github.com/eduardperreca/undoc/issues/24))
 
 ## 1.0
 
