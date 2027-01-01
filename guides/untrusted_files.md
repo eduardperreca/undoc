@@ -26,9 +26,10 @@ with a timeout, as in [Uploads in Phoenix](phoenix_uploads.md).
 memory to read them is more: up to 25 times as much for XML, and hundreds of times for
 a page of a PDF that is full of text. For uploads from strangers set `:max_heap_size`
 in the task too, as in the same guide. The pages of a PDF are read in several processes
-at once, but one by one in yours if it has that limit, so that all of the memory is under
-it. And choose a `:max_size` that fits your server
-and the number of conversions that run at once:
+at once, but one by one in yours if it has that limit, which would otherwise hold for each
+of them and not for the whole file. The limit doesn't count the objects and the fonts of a
+PDF, which are kept in an ETS table until the end: leave some room for them. And choose a
+`:max_size` that fits your server and the number of conversions that run at once:
 
 ```elixir
 Undoc.convert(binary, max_size: 50_000_000)
