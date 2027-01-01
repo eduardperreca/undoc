@@ -64,7 +64,7 @@ wrong moves its fix up: please open an issue with it, or with one page of it.
 - [x] RTF files, which came out as raw codes ([#19](https://github.com/eduardperreca/undoc/issues/19))
 - [x] The links of PDF files ([#21](https://github.com/eduardperreca/undoc/issues/21))
 
-## 0.15: old Word files
+## 0.15: old Word files (done)
 
 - [x] Drawings and equations taken for tables ([#22](https://github.com/eduardperreca/undoc/issues/22))
 - [x] Word 97 (`.doc`) ([#20](https://github.com/eduardperreca/undoc/issues/20))

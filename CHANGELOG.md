@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
 
 - Word files from 97 to 2003 (`.doc`) are read: headings, formats, nested lists, tables,
   links, footnotes and text boxes, and their title, author and dates. Those of Word 95
