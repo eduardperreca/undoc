@@ -6,7 +6,7 @@ defmodule Undoc.Pdf.Cff do
   import Bitwise
 
   # The names every CFF font has without storing them, up to number 228. The
-  # rest are small capitals and fractions of expert fonts.
+  # rest are small capitals and fractions of expert fonts, but for the ligatures.
   @standard ~w(.notdef space exclam quotedbl numbersign dollar percent ampersand quoteright
                parenleft parenright asterisk plus comma hyphen period slash zero one two three four
                five six seven eight nine colon semicolon less equal greater question at) ++
@@ -29,7 +29,10 @@ defmodule Undoc.Pdf.Cff do
                  ecircumflex edieresis egrave iacute icircumflex idieresis igrave ntilde oacute
                  ocircumflex odieresis ograve otilde scaron uacute ucircumflex udieresis ugrave
                  yacute ydieresis zcaron)
-  @names @standard |> Enum.with_index() |> Map.new(fn {name, i} -> {i, name} end)
+  @names @standard
+         |> Enum.with_index()
+         |> Map.new(fn {name, i} -> {i, name} end)
+         |> Map.merge(%{266 => "ff", 267 => "ffi", 268 => "ffl"})
   @stored_from 391
 
   # `[{code, glyph name}]`, or nil when the font uses a standard encoding or
