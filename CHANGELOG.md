@@ -5,6 +5,19 @@
 - `Undoc.metadata/2` reads the XMP of PDF files too, for what is not in their `/Info`:
   newer files can have their title, authors and dates only there.
 
+Fixes for what came out wrong in 502 documents that undoc had never seen:
+
+- No text is lost in PDF tables with lines under some of the figures only. What was below
+  the last figure of a cell, such as the totals of a report, was left out.
+- Characters that disappeared from PDF files are kept: those of fonts made by a program
+  (Type 3), the "Ω" of some Greek files, the "ff" of some LaTeX files and the bullets of
+  Zapf Dingbats.
+- A large title with a shadow comes out once, and not as "TTIITTLLEE".
+- Scans with text from OCR, and files with space between the lines, no longer have a title
+  on every line.
+- The words of a table are apart also when the font doesn't give the width of its letters.
+- HTML that starts with `<title>`, `<head>`, `<meta>` or `<body>` is read as HTML.
+
 ## 0.15.0
 
 - Word files from 97 to 2003 (`.doc`) are read: headings, formats, nested lists, tables,

@@ -70,6 +70,7 @@ defmodule Undoc.Pdf do
   defp read_page(page, context) do
     state = draw(page, context)
     {images, runs} = split_images(state.runs)
+    runs = steady(runs)
     runs = page |> links(context) |> Link.mark(runs, context.budget)
     if rtl?(runs), do: {:rtl, runs, state.edges, images}, else: layout(runs, state.edges, images)
   end
@@ -201,7 +202,8 @@ defmodule Undoc.Pdf do
       word_space: 0,
       scale: 1,
       leading: 0,
-      rise: 0
+      rise: 0,
+      hidden?: false
     }
   end
 
@@ -215,7 +217,7 @@ defmodule Undoc.Pdf do
     state
   end
 
-  @saved ~w(ctm font size char_space word_space scale leading rise)a
+  @saved ~w(ctm font size char_space word_space scale leading rise hidden?)a
 
   defp op("q", _, s, _), do: %{s | stack: [Map.take(s, @saved) | s.stack]}
 
@@ -233,6 +235,7 @@ defmodule Undoc.Pdf do
   defp op("Tw", [n], s, _), do: %{s | word_space: n}
   defp op("Tz", [n], s, _), do: %{s | scale: n / 100}
   defp op("Ts", [n], s, _), do: %{s | rise: n}
+  defp op("Tr", [n], s, _), do: %{s | hidden?: n == 3}
   defp op("Tj", [string], s, context), do: show(s, [string], context.box)
   defp op("TJ", [parts], s, context) when is_list(parts), do: show(s, parts, context.box)
 
@@ -454,21 +457,26 @@ defmodule Undoc.Pdf do
   # in the same place.
   defp shown(state, parts, pen) do
     {column, row} = {round(pen.x), round(pen.y)}
-    near = min(pen.size * 0.1, 1)
+    # The shadow of a large title is further from it.
+    near = min(pen.size * 0.1, 3)
+    around = ceil(near)
 
     places = Map.get(state.shown, parts, %{})
 
     twice? =
-      Enum.any?(for(i <- -1..1, j <- -1..1, do: {column + i, row + j}), fn key ->
-        case places do
-          %{^key => {x, y, angle, font}} ->
-            angle == pen.angle and font == state.font and abs(x - pen.x) <= near and
-              abs(y - pen.y) <= near
+      Enum.any?(
+        for(i <- -around..around, j <- -around..around, do: {column + i, row + j}),
+        fn key ->
+          case places do
+            %{^key => {x, y, angle, font}} ->
+              angle == pen.angle and font == state.font and abs(x - pen.x) <= near and
+                abs(y - pen.y) <= near
 
-          _ ->
-            false
+            _ ->
+              false
+          end
         end
-      end)
+      )
 
     places = Map.put(places, {column, row}, {pen.x, pen.y, pen.angle, state.font})
     {twice?, %{state | shown: Map.put(state.shown, parts, places)}}
@@ -491,6 +499,7 @@ defmodule Undoc.Pdf do
           bold?: state.font.bold?,
           angle: pen.angle,
           glyphs: 1,
+          hidden?: state.hidden?,
           link: nil,
           letters?: letters?(text)
         }
@@ -560,6 +569,30 @@ defmodule Undoc.Pdf do
     {images |> Enum.reverse() |> Enum.uniq_by(& &1.image), Enum.reverse(runs)}
   end
 
+  # The text that OCR puts over a scan is not shown, and its size is a guess that changes
+  # from line to line. What is near the size of most of it gets that size.
+  defp steady(runs) do
+    case Enum.filter(runs, & &1.hidden?) do
+      [] -> runs
+      hidden -> hidden |> middle_size() |> then(fn size -> Enum.map(runs, &steady(&1, size)) end)
+    end
+  end
+
+  defp steady(%{hidden?: true} = run, size) when run.size > size / 1.5 and run.size < size * 1.5,
+    do: %{run | size: size}
+
+  defp steady(run, _size), do: run
+
+  defp middle_size(runs) do
+    half = (runs |> Enum.map(& &1.glyphs) |> Enum.sum()) / 2
+
+    runs
+    |> Enum.sort_by(& &1.size)
+    |> Enum.reduce_while(0, fn run, count ->
+      if count + run.glyphs >= half, do: {:halt, run.size}, else: {:cont, count + run.glyphs}
+    end)
+  end
+
   defp layout(runs, edges, images) do
     all = runs |> powers([]) |> Enum.with_index(fn run, i -> Map.put(run, :at, i) end)
     {runs, tables} = Table.extract(all, edges)
@@ -576,12 +609,26 @@ defmodule Undoc.Pdf do
   end
 
   # The sizes of the paragraphs, if there are enough of them: a file full of tables
-  # has more text in small notes around them.
+  # has more text in small notes around them. With space between the lines each one is a
+  # block, and the only long ones can be the notes: they have to be a third of what is as
+  # long as a line.
   defp text_sizes(pages) do
-    blocks = for blocks <- pages, %{sizes: _} = block <- blocks, do: block
+    # A note that is on every page counts once.
+    {blocks, _texts} =
+      Enum.flat_map_reduce(pages, MapSet.new(), fn blocks, texts ->
+        new = for %{sizes: _, text: text} = block <- blocks, text not in texts, do: block
+        {new, Enum.into(new, texts, & &1.text)}
+      end)
+
     long = Enum.filter(blocks, &(byte_size(&1.text) >= 200))
 
-    for %{sizes: sizes} <- if(length(long) < 5, do: blocks, else: long), reduce: %{} do
+    size = fn blocks, least ->
+      for(%{text: t} <- blocks, byte_size(t) >= least, do: byte_size(t))
+    end
+
+    long? = length(long) >= 5 and Enum.sum(size.(long, 200)) * 3 >= Enum.sum(size.(blocks, 60))
+
+    for %{sizes: sizes} <- if(long?, do: long, else: blocks), reduce: %{} do
       all -> Map.merge(all, sizes, fn _size, m, n -> m + n end)
     end
   end
@@ -590,6 +637,7 @@ defmodule Undoc.Pdf do
   # Level 1 is the largest title of the first page that has one, which is the
   # title of the document, and smaller sizes follow down to @max_level.
   @heading_ratio 1.12
+  @hidden_ratio 1.5
   @max_heading 150
   @max_level 4
 
@@ -679,8 +727,10 @@ defmodule Undoc.Pdf do
   defp power?(_text, before), do: before == nil or not (before.text =~ ~r/[\d.,]/)
 
   # Tables have no sizes. Three lines or more are an address or a paragraph.
-  defp heading?(%{sizes: sizes, text: text, angle: {10, 0}}, body) do
-    most_common(sizes) > body * @heading_ratio and String.length(text) <= @max_heading and
+  defp heading?(%{sizes: sizes, text: text, angle: {10, 0}} = block, body) do
+    ratio = if block.hidden?, do: @hidden_ratio, else: @heading_ratio
+
+    most_common(sizes) > body * ratio and String.length(text) <= @max_heading and
       length(String.split(text, "\n", trim: true)) <= 2 and text =~ ~r/\p{L}{3}/u
   end
 
@@ -903,6 +953,7 @@ defmodule Undoc.Pdf do
       at: run.at,
       sizes: %{rounded(run.size) => run.glyphs},
       bold?: run.bold?,
+      hidden?: run.hidden?,
       angle: run.angle,
       left: run.x,
       right: run.x + run.width,

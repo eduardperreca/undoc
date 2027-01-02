@@ -196,7 +196,8 @@ defmodule Undoc.Pdf.Table do
       texts
       |> Enum.group_by(fn {{row, _}, _} -> row end, fn {{_, column}, lines} -> {column, lines} end)
       |> Enum.sort()
-      |> Enum.flat_map(fn {_, cells} -> cells |> Map.new() |> split_row() end)
+      |> Enum.map(fn {_, cells} -> Map.new(cells) end)
+      |> split_rows()
       |> Enum.map(fn cells -> Enum.map(columns, &Map.get(cells, &1, "")) end)
 
     if length(rows) >= 2 and length(columns) >= 2 and filled?(rows) and telling?(rows, true) do
@@ -212,34 +213,71 @@ defmodule Undoc.Pdf.Table do
     end
   end
 
-  # Reports often draw lines between the columns only. Two columns of figures give
-  # the rows: what isn't beside a figure belongs to the next one below.
-  defp split_row(cells) do
-    case for {_, [_, _, _ | _] = lines} <- cells, Enum.all?(lines, &figure?/1), do: lines do
-      [_, _ | _] = figures -> figures |> Enum.concat() |> Enum.map(&elem(&1, 0)) |> rows_at(cells)
-      _ -> split_lines(Map.new(cells, fn {c, lines} -> {c, Enum.map(lines, &elem(&1, 1))} end))
-    end
+  # A cell can go on beside the rows below it: reports have all the names in one, and
+  # lines under some of the figures only. What a row doesn't take goes to the next one
+  # with nothing in that column, or else to the end of the last.
+  defp split_rows(rows) do
+    {done, below} =
+      Enum.reduce(rows, {[], %{}}, fn cells, {done, below} ->
+        {ended, below} = Map.split(below, Map.keys(cells))
+        bottom = cells |> Map.values() |> Enum.concat() |> Enum.map(&elem(&1, 0)) |> Enum.min()
+        {beside, below} = split_at(below, bottom)
+        beside = Map.reject(beside, &match?({_, []}, &1))
+        {rows, left} = split_row(Map.merge(cells, beside), if(beside == %{}, do: 3, else: 1))
+
+        {Enum.reverse(rows, add_below(done, ended)),
+         Map.merge(left, below, fn _, left, below -> left ++ below end)}
+      end)
+
+    done |> add_below(below) |> Enum.reverse()
+  end
+
+  # The lines of each cell down to a baseline, and those below it.
+  defp split_at(cells, y) do
+    split =
+      Map.new(cells, fn {c, lines} ->
+        {c, Enum.split_while(lines, &(elem(&1, 0) >= y - @snap))}
+      end)
+
+    {Map.new(split, fn {c, {beside, _}} -> {c, beside} end),
+     Map.new(split, fn {c, {_, below}} -> {c, below} end)}
+  end
+
+  defp add_below([], _below), do: []
+
+  defp add_below([last | done], below) do
+    below = below |> Map.reject(&match?({_, []}, &1)) |> join_texts()
+    [Map.merge(last, below, fn _, text, more -> String.trim(text <> " " <> more) end) | done]
+  end
+
+  # Reports often draw lines between the columns only. Two columns of figures, with at
+  # least as many lines, give the rows: what isn't beside a figure belongs to the next one
+  # below. Gives what is below the last one too.
+  defp split_row(cells, least) do
+    figures =
+      for {_, lines} <- cells, length(lines) >= least, Enum.all?(lines, &figure?/1), do: lines
+
+    if match?([_, _ | _], figures),
+      do: figures |> Enum.concat() |> Enum.map(&elem(&1, 0)) |> rows_at(cells),
+      else: {split_lines(Map.new(cells, fn {c, lines} -> {c, texts(lines)} end)), %{}}
   end
 
   defp figure?({_y, text}), do: number?(text) or text =~ ~r/\A[-–—.…]+\z/u
 
   defp rows_at(baselines, cells) do
-    {rows, _below} =
-      baselines
-      |> cluster()
-      |> Enum.reverse()
-      |> Enum.map_reduce(cells, fn y, cells ->
-        split =
-          Map.new(cells, fn {c, lines} ->
-            {c, Enum.split_while(lines, &(elem(&1, 0) >= y - @snap))}
-          end)
-
-        {Map.new(split, fn {c, {beside, _}} -> {c, Enum.map_join(beside, " ", &elem(&1, 1))} end),
-         Map.new(split, fn {c, {_, below}} -> {c, below} end)}
-      end)
-
-    rows
+    baselines
+    |> cluster()
+    |> Enum.reverse()
+    |> Enum.map_reduce(cells, fn y, cells ->
+      {beside, below} = split_at(cells, y)
+      {join_texts(beside), below}
+    end)
   end
+
+  defp texts(lines), do: Enum.map(lines, &elem(&1, 1))
+
+  defp join_texts(cells),
+    do: Map.new(cells, fn {c, lines} -> {c, Enum.join(texts(lines), " ")} end)
 
   # Some tables draw lines around the header only. When all the cells of a row
   # have the same number of lines, those are rows. Two lines may also be one
@@ -491,7 +529,7 @@ defmodule Undoc.Pdf.Table do
   # Splits a line where the gap is wider than any space between words.
   defp cells(line, gap \\ 1.2) do
     line
-    |> Enum.reject(&(String.trim(&1.text) == ""))
+    |> spaced()
     |> Enum.chunk_while(
       [],
       fn
@@ -507,6 +545,27 @@ defmodule Undoc.Pdf.Table do
       end
     )
   end
+
+  # Spaces are left out, since the gap between two words says the same. Where the font
+  # doesn't give the width of its letters they seem to overlap, and the space is needed.
+  defp spaced([last, space, next | rest]) do
+    cond do
+      String.trim(last.text) == "" ->
+        spaced([space, next | rest])
+
+      String.trim(space.text) != "" ->
+        [last | spaced([space, next | rest])]
+
+      space.x > last.x and last.x + last.width > next.x and last.text =~ ~r/\p{L}\z/u and
+          next.text =~ ~r/\A\p{L}/u ->
+        [last, space | spaced([next | rest])]
+
+      true ->
+        spaced([last, next | rest])
+    end
+  end
+
+  defp spaced(line), do: Enum.reject(line, &(String.trim(&1.text) == ""))
 
   # Two figures are two cells sooner than two words: nobody justifies them. The currency
   # sign of a figure can be at the other side of its column.

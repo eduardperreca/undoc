@@ -97,6 +97,11 @@ defmodule UndocTest do
   describe "html" do
     defp html(html), do: Undoc.convert!(html, format: :html)
 
+    test "a page without its first tag" do
+      page = "<title>Results</title>\n</head><body><h3>Found</h3><p>One <b>match</b></p>"
+      assert Undoc.convert!(page) =~ "### Found\n\nOne **match**"
+    end
+
     test "blocks, emphasis and links" do
       assert html("""
              <html><body><h1>Title</h1><script>x()</script>
@@ -739,6 +744,65 @@ defmodule UndocTest do
     test "text drawn twice to look bold counts once" do
       content = text(50, 700, "Total") <> text(50.3, 700, "Total") <> text(50, 660, "ll")
       assert Undoc.convert!(pdf_page(content)) == "Total\n\nll"
+
+      # A large title, with the shadow of each letter drawn before it.
+      title =
+        for {letter, i} <- Enum.with_index(~w(C O R N)),
+            d <- [1.2, 0],
+            into: "",
+            do: "BT /F1 30 Tf #{50 + i * 22 + d} #{700 - d} Td (#{letter}) Tj ET\n"
+
+      assert Undoc.convert!(pdf_page(title <> text(50, 600, "Text"))) =~ "CORN"
+    end
+
+    test "the text of OCR under a scan, whose sizes are guesses, is no title" do
+      lines =
+        for {size, i} <- Enum.with_index([8, 9.5, 7, 10, 8.5, 7.5, 9, 8]), into: "" do
+          "BT 3 Tr /F1 #{size} Tf 50 #{600 - i * 30} Td (Some words that were read number #{i}) Tj ET\n"
+        end
+
+      title = "BT 3 Tr /F1 20 Tf 50 700 Td (The title) Tj ET\n"
+      markdown = Undoc.convert!(pdf_page(title <> lines))
+      assert "# The title\n\nSome words" <> rest = markdown
+      refute rest =~ "#"
+    end
+
+    test "lines far from each other are the body, and not the notes below them" do
+      lines =
+        for i <- 0..69, into: "" do
+          "BT /F1 12 Tf 50 #{3200 - i * 40} Td (A line of the body, number #{i}, as long as most lines of a page are) Tj ET\n"
+        end
+
+      notes =
+        for i <- 0..5, j <- 0..2, into: "" do
+          "BT /F1 9 Tf 50 #{380 - i * 50 - j * 10} Td (A note in small letters, on more lines than one, which makes it a long block) Tj ET\n"
+        end
+
+      refute Undoc.convert!(pdf_page(lines <> notes)) =~ "#"
+    end
+
+    test "words of a table are apart in fonts that don't give their widths" do
+      font =
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Own /FontDescriptor << /MissingWidth 1000 >> /FirstChar 0 /Widths [0] >>"
+
+      word = fn x, y, text ->
+        for {c, i} <- Enum.with_index(String.graphemes(text)),
+            into: "",
+            do: "BT /F1 10 Tf #{x + i * 4} #{y} Td (#{c}) Tj ET\n"
+      end
+
+      rows =
+        for {row, i} <-
+              Enum.with_index([
+                ~w(Name Born Town),
+                ["Ada Lane", "1815", "Rome"],
+                ["Bo Diaz", "1912", "Oslo"]
+              ]),
+            {cell, j} <- Enum.with_index(row),
+            into: "",
+            do: word.(50 + j * 120, 700 - i * 14, cell)
+
+      assert Undoc.convert!(pdf_page(rows, font)) =~ "| Ada Lane | 1815 | Rome |"
     end
 
     test "every character of the standard encodings and of the fonts with signs" do
@@ -759,6 +823,11 @@ defmodule UndocTest do
         "/Encoding << /Differences [1 /a.sc /f_f_i /uni00660069 /u1F600 /Tcommaaccent /uniZZZZ] >>"
 
       assert show.("\\001\\002\\003\\004\\005\\006", font.("Helvetica", names)) == "affifi😀Ţ"
+
+      names = "/Encoding << /Differences [1 /Ohm /foursuperior /6 /.] >>"
+      assert show.("\\001\\002\\003\\004", font.("Helvetica", names)) == "Ω⁴6."
+      names = "/Encoding << /Differences [1 /a71 /a20] >>"
+      assert show.("\\001\\002", font.("ZapfDingbats", names)) == "●✔"
     end
 
     test "titles in small capitals, and titles with a word split in two" do
@@ -815,6 +884,41 @@ defmodule UndocTest do
              | Gold stock | 11,041 | - 5,349 |
              | Net portfolio holdings of some fund | 213 | - 5,349 |
              | Float | 579 | - 5,349 |\
+             """
+    end
+
+    test "no text of a cell is lost below the last figure of its table" do
+      # The names are all in one cell, and there are lines under some figures only.
+      lines =
+        "50 560 400 200 re S 50 740 m 450 740 l S 200 560 m 200 760 l S 320 560 m 320 760 l S\n" <>
+          "200 640 m 450 640 l S\n"
+
+      rows = [
+        {"Gold stock", "11,041", 700},
+        {"Float", "213", 684},
+        {"Loans", "579", 668},
+        {"Total assets", "11,833", 620},
+        {"Not counted:", nil, 604},
+        {"coins at home", nil, 590}
+      ]
+
+      content =
+        lines <>
+          text(60, 745, "Assets") <>
+          text(210, 745, "Average") <>
+          text(330, 745, "Change") <>
+          for {name, figure, y} <- rows, into: "" do
+            figures = if figure, do: text(230, y, figure) <> text(400, y, "5,349")
+            "#{text(60, y, name)}#{figures}"
+          end
+
+      assert Undoc.convert!(pdf_page(content)) == """
+             | Assets | Average | Change |
+             | --- | --- | --- |
+             | Gold stock | 11,041 | 5,349 |
+             | Float | 213 | 5,349 |
+             | Loans | 579 | 5,349 |
+             | Total assets Not counted: coins at home | 11,833 | 5,349 |\
              """
     end
 

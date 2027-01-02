@@ -70,7 +70,20 @@ defmodule Undoc.Pdf.Font do
     "hungarumlaut" => "˝",
     "ogonek" => "˛",
     "dcroat" => "đ",
-    "Dcroat" => "Đ"
+    "Dcroat" => "Đ",
+    "Ohm" => "Ω",
+    "increment" => "∆",
+    "mu1" => "µ",
+    "middot" => "·",
+    "zerosuperior" => "⁰",
+    "foursuperior" => "⁴",
+    "fivesuperior" => "⁵",
+    "sixsuperior" => "⁶",
+    "sevensuperior" => "⁷",
+    "eightsuperior" => "⁸",
+    "ninesuperior" => "⁹",
+    "checkmark" => "✓",
+    "estimated" => "℮"
   }
   # "Tcommaaccent" is a T with this mark.
   @accents %{
@@ -243,6 +256,18 @@ defmodule Undoc.Pdf.Font do
              end
            )
 
+  # The glyphs of Zapf Dingbats have numbers for names: "a71" is a bullet.
+  @dingbat_names Enum.concat([1..79, 81..112, 117..206])
+                 |> Enum.map(&"a#{&1}")
+                 |> Enum.zip(
+                   ~w(✁ ✂ ✄ ☎ ✆ ✝ ✞ ✟ ✠ ✡ ☛ ☞ ✌ ✍ ✎ ✏ ✑ ✒ ✓ ✔ ✕ ✖ ✗ ✘ ✙ ✚ ✛ ✜ ✢ ✣ ✤ ✥ ✦ ✧ ★ ✩ ✪ ✫ ✬ ✭ ✮ ✯
+                   ✰ ✱ ✲ ✳ ✴ ✵ ✶ ✷ ✸ ✹ ✺ ✻ ✼ ✽ ✾ ✿ ❀ ❁ ❂ ❃ ❄ ❅ ❆ ❇ ❈ ❉ ❊ ❋ ● ❍ ■ ❏ ❑ ▲ ▼ ◆ ❖ ◗ ❘ ❙ ❚ ❯
+                   ❱ ❲ ❳ ❨ ❩ ❬ ❭ ❪ ❫ ❴ ❵ ❛ ❜ ❝ ❞ ❡ ❢ ❣ ❤ ✐ ❥ ❦ ❧ ♠ ♥ ♦ ♣ ✉ ✈ ✇ ① ② ③ ④ ⑤ ⑥ ⑦ ⑧ ⑨ ⑩ ❶ ❷
+                   ❸ ❹ ❺ ❻ ❼ ❽ ❾ ❿ ➀ ➁ ➂ ➃ ➄ ➅ ➆ ➇ ➈ ➉ ➊ ➋ ➌ ➍ ➎ ➏ ➐ ➑ ➒ ➓ ➔ → ➣ ↔ ↕ ➙ ➛ ➜ ➝ ➞ ➟ ➠ ➡ ➢
+                   ➤ ➥ ➦ ➧ ➨ ➩ ➫ ➭ ➯ ➲ ➳ ➵ ➸ ➺ ➻ ➼ ➽ ➾ ➚ ➪ ➶ ➹ ➘ ➴ ➷ ➬ ➮ ➱ ✃ ❐ ❒ ❮ ❰)
+                 )
+                 |> Map.new()
+
   # As many as two bytes can name. A range takes a few bytes to ask for all of them,
   # and a file can ask again and again.
   @max_codes 0x10000
@@ -393,9 +418,15 @@ defmodule Undoc.Pdf.Font do
 
     {chars, _} =
       Enum.reduce(differences, {encoding(get.(dict["BaseEncoding"]), base, get), 0}, fn
-        code, {chars, _} when is_integer(code) -> {chars, code}
-        {:name, name}, {chars, code} -> {Map.put(chars, code, glyph(name, code)), code + 1}
-        _, acc -> acc
+        code, {chars, _} when is_integer(code) ->
+          {chars, code}
+
+        {:name, name}, {chars, code} ->
+          sign = if base == @dingbats, do: @dingbat_names[name]
+          {Map.put(chars, code, sign || glyph(name, code)), code + 1}
+
+        _, acc ->
+          acc
       end)
 
     chars
@@ -409,6 +440,8 @@ defmodule Undoc.Pdf.Font do
 
     cond do
       text = @glyphs[base] -> text
+      # Fonts made by a program can name a glyph with the character itself: "1", ".".
+      match?(<<_::utf8>>, name) -> name
       # Ligatures: "f_i"
       base =~ ~r/._./ -> base |> String.split("_") |> Enum.map_join(&glyph(&1, code))
       text = accented(base) || by_number(base) -> text

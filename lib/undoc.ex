@@ -433,7 +433,7 @@ defmodule Undoc do
       text |> String.slice(0, 1000) |> String.replace(~r/\A(?>\s+|<\?xml.*?\?>|<!--.*?-->)+/s, "")
 
     cond do
-      start =~ ~r/\A<(!doctype html|html)\b/i -> :html
+      start =~ ~r/\A<(!doctype html|html|head|title|meta|body)\b/i -> :html
       start =~ ~r/\A<(rss|feed)\b/ -> :feed
       start =~ ~r/\A{.*"(cells|nbformat)"\s*:/s -> :ipynb
       text |> binary_part(0, min(byte_size(text), 65_536)) |> Eml.message?() -> :eml
